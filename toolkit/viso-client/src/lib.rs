@@ -14,13 +14,9 @@
 //! ```
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
 use ed25519_dalek::VerifyingKey;
-use freenet_stdlib::client_api::{
-    ClientError, ClientRequest, ContractError, ContractRequest, ContractResponse, ErrorKind,
-    HostResponse, RequestError, WebApi,
-};
+use freenet_stdlib::client_api::{ClientError, ContractError, ErrorKind, RequestError};
 use freenet_stdlib::prelude::*;
 
 use viso_core::merge::validate_full;
@@ -33,6 +29,11 @@ pub use viso_core::delegation;
 /// identity's address, so they are vendored and pinned (scripts/wasm-hashes.txt).
 pub const IDENTITY_CONTRACT_WASM: &[u8] =
     include_bytes!("../../../ui/contracts/identity_contract.wasm");
+
+/// bs58 hash of [`IDENTITY_CONTRACT_WASM`]. Addresses derive from this hash,
+/// not the bytes, so readers (viso-js) can skip shipping the 239 KB contract.
+/// Pinned to the bytes by the `code_hash_matches_vendored_wasm` test.
+pub const IDENTITY_CODE_HASH: &str = "3DWnYfkZE9BZrAjNNpSWcYKk5wJ3bhSHWfrjksfEztkg";
 
 #[derive(Debug, thiserror::Error)]
 pub enum FetchError {
@@ -94,12 +95,9 @@ pub fn identity_params(pk: &VerifyingKey) -> IdentityParamsV1 {
 
 /// The identity's contract key, derived offline.
 pub fn contract_key(pk: &VerifyingKey) -> ContractKey {
-    // Hashed once: callers resolving many keys would otherwise copy and
-    // re-hash the whole wasm per key.
-    static CODE: std::sync::OnceLock<ContractCode<'static>> = std::sync::OnceLock::new();
-    let code = CODE.get_or_init(|| ContractCode::from(IDENTITY_CONTRACT_WASM));
     let params = viso_core::to_cbor(&identity_params(pk)).expect("params serialize");
-    ContractKey::from_params_and_code(Parameters::from(params), code)
+    ContractKey::from_params(IDENTITY_CODE_HASH, Parameters::from(params))
+        .expect("IDENTITY_CODE_HASH is valid bs58")
 }
 
 /// bs58 (preferred) or lowercase hex.
@@ -121,6 +119,7 @@ pub fn format_pubkey(pk: &VerifyingKey) -> String {
     bs58::encode(pk.as_bytes()).into_string()
 }
 
+#[cfg(feature = "native")]
 fn wall_now_ms() -> u64 {
     use std::time::{SystemTime, UNIX_EPOCH};
     SystemTime::now()
@@ -189,8 +188,21 @@ pub(crate) fn identity_from_state(
     })
 }
 
+/// Verify raw contract state bytes (as a node's GET returns them) for `pk`
+/// and convert them to an [`Identity`]. The serving node is untrusted: every
+/// slot signature is checked here. Empty bytes mean a contract with nothing
+/// published yet.
+pub fn verify_state(pk: &VerifyingKey, bytes: &[u8], now_ms: u64) -> Result<Identity, FetchError> {
+    if bytes.is_empty() {
+        return identity_from_state(pk, &IdentityStateV1::default());
+    }
+    let state: IdentityStateV1 = viso_core::from_cbor(bytes).map_err(FetchError::Malformed)?;
+    validate_full(&state, pk, now_ms).map_err(FetchError::BadSignature)?;
+    identity_from_state(pk, &state)
+}
+
 /// Map a node error on GET to a [`FetchError`].
-fn classify_node_error(e: &ClientError) -> FetchError {
+pub fn classify_node_error(e: &ClientError) -> FetchError {
     if let ErrorKind::RequestError(RequestError::ContractError(ContractError::MissingContract {
         ..
     })) = e.kind()
@@ -208,7 +220,13 @@ fn classify_node_error(e: &ClientError) -> FetchError {
 }
 
 /// Fetch and verify an identity from a node.
+#[cfg(feature = "native")]
 pub async fn fetch(node_url: &str, pk: &VerifyingKey) -> Result<Identity, FetchError> {
+    use freenet_stdlib::client_api::{
+        ClientRequest, ContractRequest, ContractResponse, HostResponse, WebApi,
+    };
+    use std::time::Duration;
+
     let (stream, _) = tokio_tungstenite::connect_async(node_url)
         .await
         .map_err(|e| FetchError::Transport(format!("connect {node_url}: {e}")))?;
@@ -238,15 +256,7 @@ pub async fn fetch(node_url: &str, pk: &VerifyingKey) -> Result<Identity, FetchE
     .await
     .map_err(|_| FetchError::Timeout)??;
 
-    if state.as_ref().is_empty() {
-        // Contract exists but has no content yet.
-        return identity_from_state(pk, &IdentityStateV1::default());
-    }
-    let state: IdentityStateV1 =
-        viso_core::from_cbor(state.as_ref()).map_err(FetchError::Malformed)?;
-    // Full client-side verification — the serving node is untrusted.
-    validate_full(&state, pk, wall_now_ms()).map_err(FetchError::BadSignature)?;
-    identity_from_state(pk, &state)
+    verify_state(pk, state.as_ref(), wall_now_ms())
 }
 
 #[cfg(test)]
@@ -282,6 +292,31 @@ mod tests {
         let b = key().verifying_key();
         assert_eq!(contract_key(&a), contract_key(&a));
         assert_ne!(contract_key(&a), contract_key(&b));
+    }
+
+    #[test]
+    fn code_hash_matches_vendored_wasm() {
+        let pk = key().verifying_key();
+        let params = viso_core::to_cbor(&identity_params(&pk)).unwrap();
+        let from_bytes = ContractKey::from_params_and_code(
+            Parameters::from(params),
+            ContractCode::from(IDENTITY_CONTRACT_WASM),
+        );
+        assert_eq!(contract_key(&pk), from_bytes, "update IDENTITY_CODE_HASH");
+        assert_eq!(from_bytes.encoded_code_hash(), IDENTITY_CODE_HASH);
+    }
+
+    #[test]
+    fn verify_state_rejects_forged_slot() {
+        let sk = key();
+        let pk = sk.verifying_key();
+        let mut state = IdentityStateV1::default();
+        let profile = viso_core::to_cbor(&ProfileV1 { name: "a".into(), bio: "".into() }).unwrap();
+        // Signed by someone else: must not pass as `pk`'s profile.
+        state.slots.insert("profile".into(), sign_slot(&key(), "profile", 100, profile));
+        let bytes = viso_core::to_cbor(&state).unwrap();
+        assert!(matches!(verify_state(&pk, &bytes, 1_000), Err(FetchError::BadSignature(_))));
+        assert!(verify_state(&pk, &[], 1_000).unwrap().profile.is_none());
     }
 
     #[test]

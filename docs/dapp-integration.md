@@ -9,6 +9,8 @@ This guide explains how to integrate **Viso** into your Freenet application:
 
 Ready-to-use implementations are provided for both **TypeScript / JavaScript** (for web dApps) and **Rust** (for backend/native nodes).
 
+> **Shortcut for web dApps:** [`toolkit/viso-js`](../toolkit/viso-js/) packages steps 2 and 3 (connect URL, proof verification, verified profile/avatar/`ante`/`poh` fetch) as one WASM module with a JS API, built from the same code Viso uses. The sections below explain what it does, for other languages or custom needs.
+
 ---
 
 ## 1. How Viso Works

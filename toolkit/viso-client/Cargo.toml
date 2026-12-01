@@ -15,9 +15,19 @@ ed25519-dalek.workspace = true
 bs58.workspace = true
 data-encoding.workspace = true
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "macros", "time", "net"] }
-tokio-tungstenite = "0.27"
+tokio = { version = "1", features = ["rt", "macros", "time", "net"], optional = true }
+tokio-tungstenite = { version = "0.27", optional = true }
+
+[features]
+default = ["native"]
+# `fetch` over tokio-tungstenite. Off for wasm32 consumers (viso-js), which
+# bring their own WebSocket and use `verify_state`.
+native = ["dep:tokio", "dep:tokio-tungstenite"]
 
 [dev-dependencies]
 rand.workspace = true
 ed25519-dalek = { workspace = true, features = ["rand_core"] }
+
+[[example]]
+name = "viso-fetch"
+required-features = ["native"]

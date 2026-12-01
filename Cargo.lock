@@ -4211,18 +4211,9 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "bs58",
- "data-encoding",
  "dioxus",
  "ed25519-dalek",
- "freenet-stdlib",
- "futures",
- "getrandom 0.2.17",
- "js-sys",
- "rand 0.8.7",
- "viso-ante",
- "viso-core",
- "wasm-bindgen",
- "wasm-bindgen-futures",
+ "viso-js",
  "web-sys",
 ]
 
@@ -4242,6 +4233,24 @@ dependencies = [
  "serde_json",
  "tokio",
  "viso-core",
+]
+
+[[package]]
+name = "viso-js"
+version = "0.1.0"
+dependencies = [
+ "data-encoding",
+ "ed25519-dalek",
+ "freenet-stdlib",
+ "futures",
+ "getrandom 0.2.17",
+ "js-sys",
+ "rand 0.8.7",
+ "viso-client",
+ "viso-core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

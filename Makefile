@@ -14,7 +14,7 @@ export PATH := $(RUSTUP_BIN):$(HOME)/.cargo/bin:$(PATH)
 WASM_TARGET := wasm32-unknown-unknown
 WASM_DIR := target/$(WASM_TARGET)/release
 
-.PHONY: all contracts delegate ui demo test check-imports check-addresses pin-hashes publish publish-demo clean
+.PHONY: all contracts delegate ui demo viso-js test check-imports check-addresses pin-hashes publish publish-demo clean
 
 all: test contracts delegate ui demo
 
@@ -69,6 +69,12 @@ ui:
 demo:
 	$(MAKE) check-addresses
 	cd demo && $(DX) build --release
+
+# JS package for dApps (toolkit/viso-js/pkg). wasm-bindgen-cli must match the
+# wasm-bindgen version in Cargo.lock.
+viso-js:
+	$(CARGO) build -p viso-js --target $(WASM_TARGET) --release
+	wasm-bindgen --target web --out-dir toolkit/viso-js/pkg $(WASM_DIR)/viso_js.wasm
 
 test:
 	$(CARGO) test --workspace
