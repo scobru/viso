@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 
 use ed25519_dalek::VerifyingKey;
+use freenet_stdlib::client_api::{ClientError, ContractError, ErrorKind, RequestError};
 use freenet_stdlib::prelude::*;
 
 use viso_core::merge::validate_full;
@@ -200,11 +201,17 @@ pub fn verify_state(pk: &VerifyingKey, bytes: &[u8], now_ms: u64) -> Result<Iden
     identity_from_state(pk, &state)
 }
 
-/// Classify a node error message. Fragile by necessity: the client error
-/// type exposes no structured not-found variant, so this matches the node's
-/// wording ("missing contract" on current nodes, "not found" on older ones).
-/// A rewording degrades NotFound to Transport (not unsafe, just less precise).
-pub fn classify_node_error(msg: String) -> FetchError {
+/// Map a node error on GET to a [`FetchError`].
+pub fn classify_node_error(e: &ClientError) -> FetchError {
+    if let ErrorKind::RequestError(RequestError::ContractError(ContractError::MissingContract {
+        ..
+    })) = e.kind()
+    {
+        return FetchError::NotFound;
+    }
+    // Fallback for nodes that send the error as free text (e.g. `Unhandled`):
+    // "missing contract" is current freenet-core wording, "not found" older.
+    let msg = e.to_string();
     if msg.contains("missing contract") || msg.contains("not found") {
         FetchError::NotFound
     } else {
@@ -242,7 +249,7 @@ pub async fn fetch(node_url: &str, pk: &VerifyingKey) -> Result<Identity, FetchE
                     state, ..
                 })) => return Ok(state),
                 Ok(_) => continue,
-                Err(e) => return Err(classify_node_error(e.to_string())),
+                Err(e) => return Err(classify_node_error(&e)),
             }
         }
     })
@@ -264,6 +271,22 @@ mod tests {
     }
 
     #[test]
+    fn classify_node_error_cases() {
+        let id = *contract_key(&key().verifying_key()).id();
+        let structured: ClientError = ErrorKind::RequestError(RequestError::ContractError(
+            ContractError::MissingContract { key: id },
+        ))
+        .into();
+        assert!(matches!(classify_node_error(&structured), FetchError::NotFound));
+        for text in [format!("missing contract: {id}"), "contract not found".into()] {
+            let e: ClientError = text.into();
+            assert!(matches!(classify_node_error(&e), FetchError::NotFound));
+        }
+        let other: ClientError = ErrorKind::NodeUnavailable.into();
+        assert!(matches!(classify_node_error(&other), FetchError::Transport(_)));
+    }
+
+    #[test]
     fn contract_key_deterministic_and_distinct() {
         let a = key().verifying_key();
         let b = key().verifying_key();
@@ -281,17 +304,6 @@ mod tests {
         );
         assert_eq!(contract_key(&pk), from_bytes, "update IDENTITY_CODE_HASH");
         assert_eq!(from_bytes.encoded_code_hash(), IDENTITY_CODE_HASH);
-    }
-
-    #[test]
-    fn node_errors_classified() {
-        for msg in ["client error: missing contract: 5xLP", "contract not found"] {
-            assert!(matches!(classify_node_error(msg.into()), FetchError::NotFound), "{msg}");
-        }
-        assert!(matches!(
-            classify_node_error("connection reset".into()),
-            FetchError::Transport(_)
-        ));
     }
 
     #[test]

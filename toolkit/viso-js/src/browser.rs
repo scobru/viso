@@ -90,17 +90,17 @@ pub async fn fetch_identity(pk: &VerifyingKey, ws_url: Option<&str>) -> Result<I
     let url = ws_url.map_or_else(websocket_url, str::to_owned);
     let ws = web_sys::WebSocket::new(&url)
         .map_err(|e| FetchError::Transport(format!("open {url}: {e:?}")))?;
-    let (tx, mut rx) = mpsc::unbounded::<Result<HostResponse, String>>();
+    let (tx, mut rx) = mpsc::unbounded::<Result<HostResponse, FetchError>>();
     let tx_err = tx.clone();
     let (open_tx, open_rx) = oneshot::channel::<()>();
     let mut open_tx = Some(open_tx);
     let mut api = WebApi::start(
         ws,
         move |r| {
-            let _ = tx.unbounded_send(r.map_err(|e| e.to_string()));
+            let _ = tx.unbounded_send(r.map_err(|e| classify_node_error(&e)));
         },
         move |e| {
-            let _ = tx_err.unbounded_send(Err(format!("connection error: {e}")));
+            let _ = tx_err.unbounded_send(Err(FetchError::Transport(format!("connection error: {e}"))));
         },
         move || {
             if let Some(t) = open_tx.take() {
@@ -113,10 +113,10 @@ pub async fn fetch_identity(pk: &VerifyingKey, ws_url: Option<&str>) -> Result<I
     let work = async {
         // An error before open (refused, bad URL) arrives on rx instead.
         if let Either::Right((msg, _)) = select(open_rx, rx.next()).await {
-            return Err(FetchError::Transport(match msg {
+            return Err(match msg {
                 Some(Err(e)) => e,
-                _ => "connection closed before open".into(),
-            }));
+                _ => FetchError::Transport("connection closed before open".into()),
+            });
         }
         api.send(ClientRequest::ContractOp(ContractRequest::Get {
             key: *key.id(),
@@ -136,7 +136,7 @@ pub async fn fetch_identity(pk: &VerifyingKey, ws_url: Option<&str>) -> Result<I
                     return viso_client::verify_state(pk, state.as_ref(), now_ms());
                 }
                 Ok(_) => {}
-                Err(e) => return Err(classify_node_error(e)),
+                Err(e) => return Err(e),
             }
         }
         Err(FetchError::Transport("connection closed".into()))
