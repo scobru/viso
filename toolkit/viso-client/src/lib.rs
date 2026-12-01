@@ -18,7 +18,8 @@ use std::time::Duration;
 
 use ed25519_dalek::VerifyingKey;
 use freenet_stdlib::client_api::{
-    ClientRequest, ContractRequest, ContractResponse, HostResponse, WebApi,
+    ClientError, ClientRequest, ContractError, ContractRequest, ContractResponse, ErrorKind,
+    HostResponse, RequestError, WebApi,
 };
 use freenet_stdlib::prelude::*;
 
@@ -188,6 +189,24 @@ pub(crate) fn identity_from_state(
     })
 }
 
+/// Map a node error on GET to a [`FetchError`].
+fn classify_node_error(e: &ClientError) -> FetchError {
+    if let ErrorKind::RequestError(RequestError::ContractError(ContractError::MissingContract {
+        ..
+    })) = e.kind()
+    {
+        return FetchError::NotFound;
+    }
+    // Fallback for nodes that send the error as free text (e.g. `Unhandled`):
+    // "missing contract" is current freenet-core wording, "not found" older.
+    let msg = e.to_string();
+    if msg.contains("missing contract") || msg.contains("not found") {
+        FetchError::NotFound
+    } else {
+        FetchError::Transport(msg)
+    }
+}
+
 /// Fetch and verify an identity from a node.
 pub async fn fetch(node_url: &str, pk: &VerifyingKey) -> Result<Identity, FetchError> {
     let (stream, _) = tokio_tungstenite::connect_async(node_url)
@@ -212,19 +231,7 @@ pub async fn fetch(node_url: &str, pk: &VerifyingKey) -> Result<Identity, FetchE
                     state, ..
                 })) => return Ok(state),
                 Ok(_) => continue,
-                Err(e) => {
-                    // Fragile by necessity: the client error type exposes no
-                    // structured not-found variant, so this string-matches
-                    // the node's wording. A node release rewording the
-                    // message degrades NotFound to Transport (not unsafe,
-                    // just less precise).
-                    let msg = e.to_string();
-                    return Err(if msg.contains("not found") {
-                        FetchError::NotFound
-                    } else {
-                        FetchError::Transport(msg)
-                    });
-                }
+                Err(e) => return Err(classify_node_error(&e)),
             }
         }
     })
@@ -251,6 +258,22 @@ mod tests {
 
     fn key() -> SigningKey {
         SigningKey::generate(&mut OsRng)
+    }
+
+    #[test]
+    fn classify_node_error_cases() {
+        let id = *contract_key(&key().verifying_key()).id();
+        let structured: ClientError = ErrorKind::RequestError(RequestError::ContractError(
+            ContractError::MissingContract { key: id },
+        ))
+        .into();
+        assert!(matches!(classify_node_error(&structured), FetchError::NotFound));
+        for text in [format!("missing contract: {id}"), "contract not found".into()] {
+            let e: ClientError = text.into();
+            assert!(matches!(classify_node_error(&e), FetchError::NotFound));
+        }
+        let other: ClientError = ErrorKind::NodeUnavailable.into();
+        assert!(matches!(classify_node_error(&other), FetchError::Transport(_)));
     }
 
     #[test]
