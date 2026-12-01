@@ -59,7 +59,7 @@ test("connect: refuse reports denied", async ({ page }) => {
 
   // "← home" resets the callback view to the landing view.
   await c.getByRole("button", { name: "← home" }).click();
-  await expect(c.getByRole("heading", { name: "Link a whoiam persona" })).toBeVisible();
+  await expect(c.getByRole("heading", { name: "Link a Viso persona" })).toBeVisible();
 });
 
 test("connect: a tampered callback fails verification", async ({ page }) => {
