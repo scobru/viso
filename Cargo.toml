@@ -5,6 +5,7 @@ members = [
     "contracts/identity-contract",
     "delegates/viso-delegate",
     "toolkit/viso-client",
+    "toolkit/viso-js",
     "ui",
     "demo",
     "gatekeeper",

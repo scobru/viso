@@ -8,3 +8,4 @@ e2e/test-results/
 gatekeeper/keys/
 gatekeeper/data/
 gatekeeper/issuers.json
+toolkit/viso-js/pkg/

@@ -34,6 +34,7 @@ everywhere.
 | `contracts/identity-contract/` | The public identity contract (WASM) |
 | `delegates/viso-delegate/` | Seed store delegate (WASM) |
 | `toolkit/viso-client/` | Rust consumer crate + `viso-fetch` CLI example |
+| `toolkit/viso-js/` | Browser toolkit for dApps (WASM + JS bindings): connect URL, proof verification, verified identity fetch |
 | `ui/` (`viso-ui`) | Dioxus web UI, published to Freenet as a site contract |
 | `gatekeeper/` (`viso-gatekeeper`) | Blind-RSA PoH Gatekeeper (GitHub OAuth + `/keys` endpoint + CapRover Dockerfile) |
 | `demo/` (`viso-demo`) | Connect-flow demo app (verify proof, fetch profile, check level) |
@@ -67,6 +68,7 @@ Apps can ask the user to prove persona ownership:
 open the Viso site with `?connect=v1&challenge=…&return=…`,
 verify the signed callback (`viso=ok&pk=…&sig=…`), then fetch the proven key's contract.
 See the connect-flow section of [docs/resources.md](docs/resources.md) and the demo app in [demo/](demo/).
+Web dApps can use [toolkit/viso-js](toolkit/viso-js/) for all three steps.
 
 From a shell:
 
