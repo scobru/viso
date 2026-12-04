@@ -162,7 +162,7 @@ fn App() -> Element {
 }
 
 /// Prefill for the whoiam URL: an explicit ?whoiam_url=… link param wins, then
-/// a contract id baked in at build time (WHOIAM_SITE_CONTRACT — publish-demo.sh
+/// a contract id baked in at build time (VISO_SITE_CONTRACT — publish-demo.sh
 /// derives it from the publisher's own key store), joined to our own origin
 /// so it follows whatever host/port the node is reached through.
 #[cfg(target_arch = "wasm32")]
@@ -175,7 +175,7 @@ fn default_whoiam_url() -> String {
         }
     }
     if let (Some(id), Some(href)) = (
-        option_env!("WHOIAM_SITE_CONTRACT"),
+        option_env!("VISO_SITE_CONTRACT"),
         web_sys::window().and_then(|w| w.location().href().ok()),
     ) {
         if let Ok(url) = web_sys::Url::new(&href) {

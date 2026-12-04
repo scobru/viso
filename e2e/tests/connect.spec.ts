@@ -20,7 +20,7 @@ async function publishProfile(page: Page, name: string, bio: string) {
 // `navigate` bridge — no new tabs anywhere in the flow.
 async function startConnect(page: Page, label: string): Promise<FrameLocator> {
   expect(DEMO_URL, "set WHOIAM_DEMO_URL to the demo app on the test node").toBeTruthy();
-  // The demo build knows where whoiam runs (WHOIAM_SITE_CONTRACT baked in);
+  // The demo build knows where whoiam runs (VISO_SITE_CONTRACT baked in);
   // only unbaked builds show a URL field. ?whoiam_url= overrides the baked
   // value so the suite is explicit about which whoiam it drives.
   await page.goto(`${DEMO_URL!}?whoiam_url=${encodeURIComponent(process.env.WHOIAM_URL!)}`);
