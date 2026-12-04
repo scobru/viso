@@ -98,6 +98,20 @@ against the pinned `POH_ISSUERS` registry in `viso-core`. An unrecognized or
 invalid `poh:*` slot is ignored by `viso-client` (`Identity::poh`), not a
 hard `FetchError`.
 
+## Slot: `ghostkey`
+
+An optional **Freenet ghostkey badge** proving the persona is vouched for by a
+Freenet ghostkey certificate chain back to the Freenet master key.
+
+Content is a CBOR `SignedBundle { scoped_payload: bytes, signature: bytes, certificate_pem: String }`
+produced by the ghostkeys delegate over `ScopedPayload { requestor, payload }`,
+where `payload` must equal `"viso-ghostkey-v1:" ‖ pubkey(32)`. `viso-client`
+and `viso-js` verify the certificate chain, Ed25519 signature, and identity
+binding client-side, exposing `GhostkeyBadge { fingerprint, info }` (where
+`fingerprint` is the base58-encoded first 8 bytes of `blake3(verifying_key)`,
+and `info` is the notary metadata such as `donation_amount:20`). An absent or
+invalid `ghostkey` slot yields `None` rather than failing the fetch.
+
 ## Lifecycle
 
 - **Tombstoned slot** (empty content, newer timestamp): the resource was
