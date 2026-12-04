@@ -21,6 +21,8 @@ Ready-to-use implementations are provided for both **TypeScript / JavaScript** (
   - `profile`: CBOR object containing `{ name: string, bio: string }`.
   - `avatar`: Raw PNG or WebP image bytes (≤ 128 KiB).
   - `ante`: Cryptographic proof-of-work commitment (BLAKE3) signed by the persona.
+  - `poh:<provider>`: Anonymous Blind-RSA Proof-of-Personhood attestations (`poh:github`, `poh:google`).
+  - `ghostkey`: Optional Freenet ghostkey certificate bundle bound to the persona pubkey.
 - The serving node is untrusted: consumers verify Ed25519 signatures and PoW client-side.
 
 ---
@@ -306,7 +308,7 @@ Users without Viso can create a key in your app: the app signs the very same cer
 
 ## 6. Requiring Anonymous GitHub Proof-of-Personhood (`poh:github`)
 
-If your dApp wants to enforce a **unique/real human policy** (for example, requiring users to hold a verified GitHub account `>= 1 year old` to post, vote, claim an allocation, or bypass proof-of-work fees), you can require the persona's `poh:github` slot.
+If your dApp wants to enforce a **unique/real human policy** (for example, requiring users to hold a verified GitHub account `>= 1 year old` to post, vote, claim an allocation, or bypass proof-of-work fees), you can require the persona's `poh:github` slot (the exact same pattern applies to `poh:google` or any `poh:<provider>` slot).
 
 Because attestations use **RFC 9474 Blind RSA (`RSABSSA-SHA384-PSS-Randomized`)**:
 - Your app learns **only** that the persona holds a valid signature from a trusted Gatekeeper issuer (`provider = "github"`, `tier = "age1y"`, `epoch = "2026"`).

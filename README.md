@@ -10,7 +10,7 @@ everywhere.
   (back up the seed once, every persona — even future ones — is
   recoverable). Personas are unlinkable in public.
 - Each persona has a **public contract** (address derived from its pubkey)
-  holding signed resource slots: `avatar`, `profile`, `ante`, `poh:*` (e.g. `poh:github`), and more in the future.
+  holding signed resource slots: `avatar`, `profile`, `ante`, `poh:*` (e.g. `poh:github`, `poh:google`), `ghostkey`, and more in the future.
   See [docs/resources.md](docs/resources.md) for slot specifications and [docs/dapp-integration.md](docs/dapp-integration.md) for the dApp integration guide.
 - Built-in **persona level** (`ante` slot): a proof of commitment (PoW blake3)
   ground in the UI and signed by the persona's own key (displayed as `Seeded · 16b`, `Forged · 20b`, `Veteran · 24b` commitment badges), so apps can distinguish
@@ -112,4 +112,4 @@ Website Contract Address: `GzHy3jnEtj26EoGqMsBpoawcY378hK9kp91rTcNYiAac`
 
 - Phase 2: App association handshake
 - Phase 3: OAuth-like cross-app delegation grants
-- TypeScript client toolkit
+- `viso-js`: add `key=v1` per-app secrets and `DelegationProofV1` bindings
