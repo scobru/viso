@@ -56,10 +56,13 @@ pub fn leave_to(url: &str) -> Result<(), String> {
     let href = win.location().href().map_err(|_| "no href")?;
     let own = web_sys::Url::new(&href).map_err(|_| "bad href")?;
     let target = web_sys::Url::new_with_base(url, &href).map_err(|_| "bad URL")?;
+    if !matches!(target.protocol().as_str(), "http:" | "https:") {
+        return Err("refusing non-http(s) URL".into());
+    }
     if target.origin() != own.origin()
         || !viso_core::connect::is_contract_web_path(&target.pathname())
     {
-        return match win.open_with_url_and_target(url, "_blank") {
+        return match win.open_with_url_and_target_and_features(url, "_blank", "noopener,noreferrer") {
             Ok(_) => Ok(()),
             Err(_) => Err("couldn't open Viso — popup blocker?".into()),
         };
@@ -79,7 +82,7 @@ pub fn leave_to(url: &str) -> Result<(), String> {
     ] {
         js_sys::Reflect::set(&msg, &k.into(), &v).map_err(|_| "message build failed")?;
     }
-    parent.post_message(&msg, "*").map_err(|_| "shell bridge unreachable")?;
+    parent.post_message(&msg, &own.origin()).map_err(|_| "shell bridge unreachable")?;
     Ok(())
 }
 
