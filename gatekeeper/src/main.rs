@@ -5,10 +5,11 @@ mod core;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use axum::extract::{Query, State};
+use axum::extract::{ConnectInfo, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -41,6 +42,7 @@ struct OAuthCreds {
 struct AppState {
     http: reqwest::Client,
     public_base_url: String,
+    trust_proxy: bool,
     github: Option<OAuthCreds>,
     google: Option<OAuthCreds>,
     hmac_secret: Vec<u8>,
@@ -165,6 +167,10 @@ async fn run_server() -> Result<(), String> {
         .map_err(|_| "PUBLIC_BASE_URL env var is required (e.g. https://poh.viso.example)".to_string())?
         .trim_end_matches('/')
         .to_string();
+    let trust_proxy = matches!(
+        env::var("TRUST_PROXY").ok().as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    );
     let github = optional_creds("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET")?;
     let google = optional_creds("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")?;
     if github.is_none() && google.is_none() {
@@ -237,6 +243,7 @@ async fn run_server() -> Result<(), String> {
             .build()
             .map_err(|e| e.to_string())?,
         public_base_url,
+        trust_proxy,
         github,
         google,
         hmac_secret,
@@ -259,7 +266,7 @@ async fn run_server() -> Result<(), String> {
         .await
         .map_err(|e| format!("bind {bind_addr}: {e}"))?;
     println!("viso-gatekeeper listening on {bind_addr}");
-    axum::serve(listener, app)
+    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
         .await
         .map_err(|e| format!("serve error: {e}"))
 }
@@ -407,28 +414,34 @@ fn finish_token_response(provider_label: &str, issuer: &ConfiguredIssuer, issued
     }
 }
 
-fn client_ip(headers: &HeaderMap) -> String {
-    headers
-        .get("x-real-ip")
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .or_else(|| {
-            headers
-                .get("x-forwarded-for")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|s| s.split(',').next())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-        })
-        .unwrap_or("direct")
-        .chars()
-        .take(64)
-        .collect()
+fn client_ip(state: &AppState, headers: &HeaderMap, peer_addr: SocketAddr) -> String {
+    if state.trust_proxy {
+        if let Some(forwarded) = headers
+            .get("x-real-ip")
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                headers
+                    .get("x-forwarded-for")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.split(',').next())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            })
+        {
+            return forwarded.chars().take(64).collect();
+        }
+    }
+    peer_addr.ip().to_string()
 }
 
-async fn check_rate_limit(state: &AppState, headers: &HeaderMap) -> Result<(), Response> {
-    let ip = client_ip(headers);
+async fn check_rate_limit(
+    state: &AppState,
+    headers: &HeaderMap,
+    peer_addr: SocketAddr,
+) -> Result<(), Response> {
+    let ip = client_ip(state, headers, peer_addr);
     let now = now_unix_ms();
     let cutoff = now.saturating_sub(RATE_WINDOW_MS);
     let mut map = state.rate_limits.lock().await;
@@ -452,10 +465,11 @@ async fn check_rate_limit(state: &AppState, headers: &HeaderMap) -> Result<(), R
 
 async fn github_start(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(q): Query<OAuthStartQuery>,
 ) -> Response {
-    if let Err(resp) = check_rate_limit(&state, &headers).await {
+    if let Err(resp) = check_rate_limit(&state, &headers, peer_addr).await {
         return resp;
     }
     let Some(creds) = state.github.as_ref() else {
@@ -526,10 +540,11 @@ async fn github_callback(
 
 async fn google_start(
     State(state): State<Arc<AppState>>,
+    ConnectInfo(peer_addr): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(q): Query<OAuthStartQuery>,
 ) -> Response {
-    if let Err(resp) = check_rate_limit(&state, &headers).await {
+    if let Err(resp) = check_rate_limit(&state, &headers, peer_addr).await {
         return resp;
     }
     let Some(creds) = state.google.as_ref() else {

@@ -171,7 +171,12 @@ fn default_whoiam_url() -> String {
     // runs on callback URLs too after a reset to the landing view.
     if let Some(params) = own_params() {
         if let Some(u) = params.get("whoiam_url") {
-            return u;
+            let trimmed = u.trim();
+            if let Ok(parsed) = web_sys::Url::new(trimmed) {
+                if matches!(parsed.protocol().as_str(), "http:" | "https:") {
+                    return trimmed.to_string();
+                }
+            }
         }
     }
     if let (Some(id), Some(href)) = (

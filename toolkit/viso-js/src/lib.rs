@@ -44,6 +44,10 @@ pub fn connect_url(
     if viso_url.is_empty() {
         return Err("enter your Viso URL first".into());
     }
+    let lower = viso_url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return Err("Viso URL must start with http:// or https://".into());
+    }
     // Viso's own rule for challenges; anything else it refuses.
     let ok = |b: u8| b.is_ascii_alphanumeric() || b"._~-".contains(&b);
     if challenge.is_empty() || challenge.len() > 256 || !challenge.bytes().all(ok) {
@@ -208,5 +212,9 @@ mod tests {
         assert!(connect_url("http://n/?x=1", BASE, "a", None).unwrap().starts_with("http://n/?x=1&connect=v1"));
         assert!(connect_url("http://n/", BASE, "a b", None).is_err());
         assert!(connect_url(" ", BASE, "a", None).is_err());
+        assert!(connect_url("javascript:alert(1)", BASE, "a", None).is_err());
+        assert!(connect_url("JAVASCRIPT:alert(1)", BASE, "a", None).is_err());
+        assert!(connect_url("data:text/html,<script>", BASE, "a", None).is_err());
+        assert!(connect_url("https://n/", BASE, "a", None).is_ok());
     }
 }
