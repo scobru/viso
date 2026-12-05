@@ -918,8 +918,12 @@ pub fn connect_ok_url(index: u32, req: &ConnectRequest, time_ms: u64) -> Result<
         let app_pk = app_sk.verifying_key();
         let nonce = req.challenge_nonce();
         let ch = format!("wd1.{}.{}", hex(app_pk.as_bytes()), nonce);
-        let epk = req.client_epk.ok_or("key=v1 request without epk")?;
-        let frag = format!("esk={}", seal_app_secret(&sec, &epk, ch.as_bytes()));
+        let epk = req.client_epk.ok_or("key=v1/v2 request without epk")?;
+        let sealed = match req.client_kek.as_deref() {
+            Some(kek) => seal_app_secret_v2(&sec, &epk, kek, ch.as_bytes())?,
+            None => seal_app_secret(&sec, &epk, ch.as_bytes()),
+        };
+        let frag = format!("esk={sealed}");
         (ch, Some(frag))
     } else {
         (req.challenge.clone(), None)
@@ -967,6 +971,103 @@ fn seal_app_secret(secret: &[u8; 32], client_epk: &[u8; 32], aad: &[u8]) -> Stri
 }
 
 const SEAL_INFO: &[u8] = b"viso connect v1 app secret";
+const SEAL_INFO_V2: &[u8] = b"viso connect v2 app secret";
+
+struct OsRng10;
+impl rand_core_10::TryRng for OsRng10 {
+    type Error = core::convert::Infallible;
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        let mut b = [0u8; 4];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+        Ok(u32::from_le_bytes(b))
+    }
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        let mut b = [0u8; 8];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut b);
+        Ok(u64::from_le_bytes(b))
+    }
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, dst);
+        Ok(())
+    }
+}
+impl rand_core_10::TryCryptoRng for OsRng10 {}
+
+pub fn is_valid_mlkem768_ek(bytes: &[u8]) -> bool {
+    use ml_kem::kem::Key;
+    use ml_kem::{EncapsulationKey, MlKem768};
+    Key::<EncapsulationKey<MlKem768>>::try_from(bytes)
+        .ok()
+        .and_then(|k| EncapsulationKey::<MlKem768>::new(&k).ok())
+        .is_some()
+}
+
+/// Hybrid post-quantum sealing (`X25519 + ML-KEM-768`, FIPS 203).
+/// Returns `v2.<viso_epk_b64u>.<kem_ct_b64u>.<ct_b64u>` (unpadded base64url).
+fn seal_app_secret_v2(
+    secret: &[u8; 32],
+    client_epk: &[u8; 32],
+    client_kek: &[u8],
+    challenge: &[u8],
+) -> Result<String, String> {
+    use aes_gcm::{aead::{Aead, Payload}, Aes256Gcm, KeyInit};
+    use base64::Engine;
+    use ml_kem::kem::{Encapsulate, Key};
+    use ml_kem::{EncapsulationKey, MlKem768};
+    use sha2::Digest;
+
+    let ek_arr = Key::<EncapsulationKey<MlKem768>>::try_from(client_kek)
+        .map_err(|_| "invalid ML-KEM-768 key length".to_string())?;
+    let ek = EncapsulationKey::<MlKem768>::new(&ek_arr)
+        .map_err(|_| "invalid ML-KEM-768 encapsulation key".to_string())?;
+
+    let esk = x25519_dalek::EphemeralSecret::random_from_rng(rand::rngs::OsRng);
+    let epk = x25519_dalek::PublicKey::from(&esk);
+    let ss_x25519 = esk.diffie_hellman(&x25519_dalek::PublicKey::from(*client_epk));
+
+    let (kem_ct, ss_pq) = ek.encapsulate_with_rng(&mut OsRng10);
+    let kem_ct_bytes: &[u8] = kem_ct.as_ref();
+    let ss_pq_bytes: [u8; 32] = ss_pq
+        .as_slice()
+        .try_into()
+        .map_err(|_| "unexpected ML-KEM shared secret length".to_string())?;
+    let kem_ct_hash: [u8; 32] = sha2::Sha256::digest(kem_ct_bytes).into();
+
+    let key = seal_key_v2(ss_x25519.as_bytes(), &ss_pq_bytes, epk.as_bytes(), client_epk, &kem_ct_hash);
+    let aad = seal_aad_v2(challenge, client_kek);
+    let ct = Aes256Gcm::new(&key.into())
+        .encrypt(&[0u8; 12].into(), Payload { msg: secret.as_slice(), aad: &aad })
+        .expect("aes-gcm encrypt");
+
+    let b64u = &base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    Ok(format!("v2.{}.{}.{}", b64u.encode(epk.as_bytes()), b64u.encode(kem_ct_bytes), b64u.encode(&ct)))
+}
+
+fn seal_aad_v2(challenge: &[u8], client_kek: &[u8]) -> Vec<u8> {
+    use sha2::Digest;
+    let kek_hash = data_encoding::HEXLOWER.encode(&sha2::Sha256::digest(client_kek));
+    let mut out = Vec::with_capacity(challenge.len() + 1 + kek_hash.len());
+    out.extend_from_slice(challenge);
+    out.push(b'|');
+    out.extend_from_slice(kek_hash.as_bytes());
+    out
+}
+
+fn seal_key_v2(
+    ss_x25519: &[u8; 32],
+    ss_pq: &[u8; 32],
+    viso_epk: &[u8; 32],
+    client_epk: &[u8; 32],
+    kem_ct_hash: &[u8; 32],
+) -> [u8; 32] {
+    let ikm = [ss_x25519.as_slice(), ss_pq.as_slice()].concat();
+    let salt = [viso_epk.as_slice(), client_epk.as_slice(), kem_ct_hash.as_slice()].concat();
+    let mut key = [0u8; 32];
+    hkdf::Hkdf::<sha2::Sha256>::new(Some(&salt), &ikm)
+        .expand(SEAL_INFO_V2, &mut key)
+        .expect("32 bytes is a valid HKDF output length");
+    key
+}
 
 fn seal_key(shared: &[u8; 32], viso_epk: &[u8; 32], client_epk: &[u8; 32]) -> [u8; 32] {
     let salt = [viso_epk.as_slice(), client_epk.as_slice()].concat();
@@ -1046,6 +1147,7 @@ mod tests {
                 challenge: "1234567890abcdef".into(),
                 request_key: true,
                 client_epk: Some(*x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from([7u8; 32])).as_bytes()),
+                client_kek: None,
             };
             let url = super::connect_ok_url(0, &req, 1000).unwrap();
             assert!(url.contains("viso=ok"));
@@ -1064,6 +1166,7 @@ mod tests {
                 challenge: "1234567890abcdef".into(),
                 request_key: true,
                 client_epk: req.client_epk,
+                client_kek: None,
             };
             let foreign_url = super::connect_ok_url(0, &foreign_req, 1000).unwrap();
             let app_pk_of = |u: &str| u.split("challenge=wd1.").nth(1).unwrap().split('.').next().unwrap().to_string();
@@ -1100,6 +1203,61 @@ mod tests {
     fn seal_key_known_answer() {
         let k = super::seal_key(&[1u8; 32], &[2u8; 32], &[3u8; 32]);
         assert_eq!(data_encoding::HEXLOWER.encode(&k), "19d4be8a0f28c60650e355bd8db0549ca0db302e5330c0c7353725981de879d2");
+    }
+
+    #[test]
+    fn sealed_secret_v2_hybrid_round_trips_and_rejects_tamper() {
+        use aes_gcm::{aead::{Aead, Payload}, Aes256Gcm, KeyInit};
+        use base64::Engine;
+        use ml_kem::kem::{Decapsulate, KeyExport};
+        use ml_kem::{DecapsulationKey, MlKem768};
+        use sha2::Digest;
+        use x25519_dalek::{PublicKey, StaticSecret};
+
+        let secret = [0x42u8; 32];
+        let client_x = StaticSecret::from([7u8; 32]);
+        let client_pub = *PublicKey::from(&client_x).as_bytes();
+        let dk = DecapsulationKey::<MlKem768>::from_seed(ml_kem::Seed::from([0x11u8; 64]));
+        let ek_bytes: Vec<u8> = dk.encapsulation_key().to_bytes().as_slice().to_vec();
+        let other_dk = DecapsulationKey::<MlKem768>::from_seed(ml_kem::Seed::from([0x22u8; 64]));
+        assert!(super::is_valid_mlkem768_ek(&ek_bytes));
+        assert!(!super::is_valid_mlkem768_ek(&[0u8; 10]));
+
+        let sealed = super::seal_app_secret_v2(&secret, &client_pub, &ek_bytes, b"wd1.aa.bb").unwrap();
+        let parts: Vec<&str> = sealed.split('.').collect();
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[0], "v2");
+        let b64u = &base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let v_epk: [u8; 32] = b64u.decode(parts[1]).unwrap().try_into().unwrap();
+        let kem_ct = b64u.decode(parts[2]).unwrap();
+        assert_eq!(kem_ct.len(), 1088);
+        let ct = b64u.decode(parts[3]).unwrap();
+
+        let open = |sk: &StaticSecret, kdk: &DecapsulationKey<MlKem768>, aad_ek: &[u8], ch: &[u8]| {
+            let ss_x = sk.diffie_hellman(&PublicKey::from(v_epk));
+            let ss_pq: [u8; 32] = kdk.decapsulate_slice(&kem_ct).unwrap().as_slice().try_into().unwrap();
+            let kem_ct_hash: [u8; 32] = sha2::Sha256::digest(&kem_ct).into();
+            let key = super::seal_key_v2(ss_x.as_bytes(), &ss_pq, &v_epk, &client_pub, &kem_ct_hash);
+            let aad = super::seal_aad_v2(ch, aad_ek);
+            Aes256Gcm::new(&key.into()).decrypt(&[0u8; 12].into(), Payload { msg: ct.as_slice(), aad: &aad })
+        };
+
+        assert_eq!(open(&client_x, &dk, &ek_bytes, b"wd1.aa.bb").unwrap(), secret);
+        assert!(open(&StaticSecret::from([8u8; 32]), &dk, &ek_bytes, b"wd1.aa.bb").is_err(), "wrong X25519 key");
+        assert!(open(&client_x, &other_dk, &ek_bytes, b"wd1.aa.bb").is_err(), "wrong ML-KEM key");
+        assert!(open(&client_x, &dk, &ek_bytes, b"wd1.aa.cc").is_err(), "wrong challenge AAD");
+        let other_ek = other_dk.encapsulation_key().to_bytes().as_slice().to_vec();
+        assert!(open(&client_x, &dk, &other_ek, b"wd1.aa.bb").is_err(), "substituted kek AAD");
+    }
+
+    /// Fixed vector for v2 hybrid client implementers (cross-checked against WebCrypto HKDF-SHA256).
+    #[test]
+    fn seal_key_v2_known_answer() {
+        let k = super::seal_key_v2(&[1u8; 32], &[2u8; 32], &[3u8; 32], &[4u8; 32], &[5u8; 32]);
+        assert_eq!(
+            data_encoding::HEXLOWER.encode(&k),
+            "ceedadca3476ce5c1f6081e626c1bc49a26ca3cc74a86aacc13ab969a12f775e"
+        );
     }
 
     #[test]

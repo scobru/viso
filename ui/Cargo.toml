@@ -20,8 +20,10 @@ ghostkey-common = "0.3"
 data-encoding.workspace = true
 ed25519-dalek = { workspace = true, features = ["rand_core"] }
 rand.workspace = true
-# Connect flow: the app secret is sealed to the app's ephemeral X25519 key.
+# Connect flow: the app secret is sealed to the app's ephemeral X25519 (+ optional ML-KEM-768) key.
 x25519-dalek = { version = "2", features = ["static_secrets"] }
+ml-kem = { version = "0.3.3", default-features = false }
+rand_core_10 = { package = "rand_core", version = "0.10", default-features = false }
 aes-gcm = "0.10"
 hkdf = "0.12"
 sha2 = "0.10"

@@ -78,11 +78,15 @@ pub struct ConnectRequest {
     pub return_base: String,
     pub return_url: String,
     pub challenge: String,
-    /// True if the app requested a deterministic derived app secret (`key=v1`).
+    /// True if the app requested a deterministic derived app secret (`key=v1` or `key=v2`).
     pub request_key: bool,
     /// The app's ephemeral X25519 public key (`epk`); the app secret is sealed
-    /// to it so it never appears in the URL in the clear. Required with `key=v1`.
+    /// to it so it never appears in the URL in the clear. Required with `key=v1`/`key=v2`.
     pub client_epk: Option<[u8; 32]>,
+    /// Optional ephemeral ML-KEM-768 encapsulation key (`kek`, 1184 bytes, base64url no-pad).
+    /// Required when `key=v2`; optional on `key=v1` for zero-downtime hybrid PQ rollout.
+    /// When present, `#esk=v2.<viso_epk_b64u>.<kem_ct_b64u>.<ct_b64u>` is returned.
+    pub client_kek: Option<Vec<u8>>,
 }
 
 /// The nonce of a challenge: the last `.`-separated part of `[wd1.<key>.]<nonce>`, or `auto` when empty.

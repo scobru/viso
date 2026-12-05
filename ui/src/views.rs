@@ -118,15 +118,36 @@ pub fn connect_request_from_location() -> Option<ConnectRequest> {
             return None;
         }
 
-        let request_key = get_val("key").as_deref() == Some("v1");
+        let key_ver = get_val("key");
+        let request_key = matches!(key_ver.as_deref(), Some("v1" | "v2"));
+        let require_pq = key_ver.as_deref() == Some("v2");
 
         // The app secret travels in a URL (browser history), so it is only
-        // ever sent encrypted to the app's ephemeral X25519 key.
+        // ever sent encrypted to the app's ephemeral X25519 (+ optional ML-KEM-768) key.
         let client_epk = get_val("epk")
             .and_then(|h| data_encoding::HEXLOWER_PERMISSIVE.decode(h.as_bytes()).ok())
             .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok());
         if request_key && client_epk.is_none() {
-            api::log("[viso] connect request ignored: key=v1 requires epk (64 hex chars, X25519 public key)");
+            api::log("[viso] connect request ignored: key=v1/v2 requires epk (64 hex chars, X25519 public key)");
+            return None;
+        }
+        let client_kek = match get_val("kek") {
+            Some(raw) if request_key => {
+                use base64::Engine;
+                let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(raw.as_bytes())
+                    .ok()
+                    .filter(|b| actions::is_valid_mlkem768_ek(b));
+                if decoded.is_none() {
+                    api::log("[viso] connect request ignored: invalid kek (expected base64url ML-KEM-768 encapsulation key, 1184 bytes)");
+                    return None;
+                }
+                decoded
+            }
+            _ => None,
+        };
+        if require_pq && client_kek.is_none() {
+            api::log("[viso] connect request ignored: key=v2 requires kek (ML-KEM-768 encapsulation key)");
             return None;
         }
 
@@ -191,6 +212,7 @@ pub fn connect_request_from_location() -> Option<ConnectRequest> {
             challenge,
             request_key,
             client_epk,
+            client_kek,
         })
     };
 
