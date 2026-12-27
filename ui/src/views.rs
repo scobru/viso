@@ -196,7 +196,13 @@ pub fn connect_request_from_location() -> Option<ConnectRequest> {
         let return_path = url.pathname();
         // location.origin is "null" inside Freenet's opaque sandbox iframe; derive Viso's real origin from href.
         let own_origin = web_sys::Url::new(&href).ok().map(|u| u.origin());
-        let same_node = own_origin.as_deref() == Some(url.origin().as_str());
+        let same_node = own_origin
+            .as_deref()
+            .is_some_and(|own| viso_core::connect::same_node_origin(own, &url.origin()));
+        if let Err(reason) = viso_core::connect::validate_connect_target(&actual_return_base, &challenge, same_node) {
+            api::log(&format!("[viso] connect request rejected: {reason}"));
+            return None;
+        }
         let return_base =
             viso_core::connect::signing_base_for(&actual_return_base, get_val("base").as_deref(), same_node);
 
@@ -768,6 +774,10 @@ fn ConnectView() -> Element {
                         "Sharing connects your persona and derives a sovereign encryption key scoped to "
                         code { "{derived_scope}" }
                         " from your Viso seed. Your workspace will sync across all your devices using this persona."
+                    } else if viso_core::connect::is_wd1_delegation(&req.challenge) {
+                        "Sharing delegates an on-chain app key for "
+                        code { "{return_path}" }
+                        " so this Freenet app can sign actions as this persona without asking again."
                     } else {
                         "Sharing sends a signed proof that you own the persona. The site learns its public key (and can read its public profile) — nothing else."
                     }

@@ -906,6 +906,7 @@ fn callback_url(return_url: &str, params: &str) -> String {
 /// delegates `wd1.<app_pubkey>.<nonce>` in the signed proof, and returns
 /// `#esk=<viso_epk_hex>.<ciphertext_hex>`: the secret sealed to `req.client_epk` (see [`seal_app_secret`]).
 pub fn connect_ok_url(index: u32, req: &ConnectRequest, time_ms: u64) -> Result<String, String> {
+    viso_core::connect::validate_connect_target(&req.actual_return_base, &req.challenge, req.same_node)?;
     let sk = signing_key(index)?;
     let pk = sk.verifying_key();
     let hex = |b: &[u8]| data_encoding::HEXLOWER.encode(b);
@@ -1155,8 +1156,8 @@ mod tests {
             assert!(!url.contains("sk="), "plaintext secret must not be in the url");
             assert!(url.contains("challenge=wd1."));
 
-            // Foreign origin spoofing the same path must derive a completely different delegated key
-            let foreign_req = crate::state::ConnectRequest {
+            // Foreign origin spoofing a contract web path must be rejected (both with key=v1 and with wd1.* delegation).
+            let foreign_contract_req = crate::state::ConnectRequest {
                 origin: "https://evil.example".into(),
                 actual_return_base: "https://evil.example/v1/contract/web/OrtoApp/".into(),
                 return_path: "/v1/contract/web/OrtoApp/".into(),
@@ -1168,9 +1169,46 @@ mod tests {
                 client_epk: req.client_epk,
                 client_kek: None,
             };
-            let foreign_url = super::connect_ok_url(0, &foreign_req, 1000).unwrap();
+            assert!(super::connect_ok_url(0, &foreign_contract_req, 1000).is_err());
+
+            let foreign_contract_wd1 = crate::state::ConnectRequest {
+                challenge: "wd1.0102.n1".into(),
+                request_key: false,
+                ..foreign_contract_req.clone()
+            };
+            assert!(super::connect_ok_url(0, &foreign_contract_wd1, 1000).is_err());
+
+            // Foreign non-contract origin requesting wd1.* delegation must also be rejected.
+            let foreign_wd1_req = crate::state::ConnectRequest {
+                origin: "https://evil.example".into(),
+                actual_return_base: "https://evil.example/app".into(),
+                return_path: "/app".into(),
+                same_node: false,
+                return_base: "https://evil.example/app".into(),
+                return_url: "https://evil.example/app".into(),
+                challenge: "wd1.0102.n1".into(),
+                request_key: false,
+                client_epk: None,
+                client_kek: None,
+            };
+            assert!(super::connect_ok_url(0, &foreign_wd1_req, 1000).is_err());
+
+            // Foreign non-contract web app with a plain challenge still succeeds and derives a distinct key.
+            let demo_req = crate::state::ConnectRequest {
+                origin: "https://demo.example".into(),
+                actual_return_base: "https://demo.example/app".into(),
+                return_path: "/app".into(),
+                same_node: false,
+                return_base: "https://demo.example/app".into(),
+                return_url: "https://demo.example/app".into(),
+                challenge: "1234567890abcdef".into(),
+                request_key: true,
+                client_epk: req.client_epk,
+                client_kek: None,
+            };
+            let demo_url = super::connect_ok_url(0, &demo_req, 1000).unwrap();
             let app_pk_of = |u: &str| u.split("challenge=wd1.").nth(1).unwrap().split('.').next().unwrap().to_string();
-            assert_ne!(app_pk_of(&url), app_pk_of(&foreign_url));
+            assert_ne!(app_pk_of(&url), app_pk_of(&demo_url));
             VNode::empty()
         }
         let mut dom = VirtualDom::new(test_app);

@@ -45,6 +45,88 @@ pub fn is_contract_web_path(path: &str) -> bool {
         .any(|rest| rest.split('/').next().is_some_and(|id| !id.is_empty()))
 }
 
+/// Returns `true` when `challenge` starts with `wd1.` (ASCII case-insensitive, UTF-8-safe).
+pub fn is_wd1_delegation(challenge: &str) -> bool {
+    challenge.as_bytes().get(..4).is_some_and(|p| p.eq_ignore_ascii_case(b"wd1."))
+}
+
+fn parse_origin(origin: &str) -> Option<(&str, &str, u16)> {
+    let (scheme, rest, default_port) = if let Some(r) = origin.strip_prefix("http://") {
+        ("http", r, 80u16)
+    } else if let Some(r) = origin.strip_prefix("https://") {
+        ("https", r, 443u16)
+    } else {
+        return None;
+    };
+    if rest.is_empty() || rest.contains(['/', '?', '#', '@']) {
+        return None;
+    }
+    let (host, port) = if let Some(after_open) = rest.strip_prefix('[') {
+        let close = after_open.find(']')?;
+        let host = &after_open[..close];
+        if host.is_empty() {
+            return None;
+        }
+        let tail = &after_open[close + 1..];
+        let port = if tail.is_empty() {
+            default_port
+        } else {
+            let p = tail.strip_prefix(':')?;
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            p.parse::<u16>().ok()?
+        };
+        (host, port)
+    } else if let Some((host, p)) = rest.split_once(':') {
+        if host.is_empty() || p.is_empty() || p.contains(':') || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        (host, p.parse::<u16>().ok()?)
+    } else {
+        (rest, default_port)
+    };
+    Some((scheme, host, port))
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+/// Returns `true` when `own_origin` and `return_origin` refer to the same Freenet node HTTP origin.
+/// Matches exact scheme, host (case-insensitive), and normalized port, and treats `localhost`,
+/// `127.0.0.1`, and `[::1]` on the same scheme and port as equivalent loopback node addresses.
+pub fn same_node_origin(own_origin: &str, return_origin: &str) -> bool {
+    let (Some((s1, h1, p1)), Some((s2, h2, p2))) = (parse_origin(own_origin), parse_origin(return_origin)) else {
+        return false;
+    };
+    if s1 != s2 || p1 != p2 {
+        return false;
+    }
+    h1.eq_ignore_ascii_case(h2) || (is_loopback_host(h1) && is_loopback_host(h2))
+}
+
+/// Validate whether a `?connect=v1` callback target + challenge is permitted.
+/// Foreign origins (`!same_node`) may use standard Sign-in-with-Viso on ordinary web paths,
+/// but are NEVER permitted to request proofs for Freenet `/v{1,2}/contract/web/*` paths
+/// or `wd1.*` app-key delegations (which on-chain contracts authorize by path).
+pub fn validate_connect_target(
+    actual_return_base: &str,
+    challenge: &str,
+    same_node: bool,
+) -> Result<(), &'static str> {
+    let path = path_of(actual_return_base).ok_or("return URL must be http(s) without query or fragment")?;
+    if !same_node {
+        if is_contract_web_path(path) {
+            return Err("external sites cannot request connect proofs for Freenet contract web paths");
+        }
+        if is_wd1_delegation(challenge) {
+            return Err("external sites cannot request wd1 app-key delegations");
+        }
+    }
+    Ok(())
+}
+
 /// What the proof is bound to when `same_node` tells us whether the callback URL shares our Freenet node origin.
 /// Same-node contract apps may swap the node host for a canonical `requested` base (so the published certificate
 /// keeps the user's LAN/custom node IP out of public logs) when the paths match. Foreign origins are NEVER
@@ -208,5 +290,55 @@ mod tests {
             app_scope_for("https://a.example/app", false),
             app_scope_for("https://b.example/app", false),
         );
+    }
+
+    #[test]
+    fn validate_connect_target_blocks_foreign_delegations_and_contract_paths() {
+        // Same-node contract apps may request both wd1.* delegations and plain connect proofs.
+        assert!(validate_connect_target("http://127.0.0.1:7509/v1/contract/web/App1/", "wd1.abcd.n1", true).is_ok());
+        assert!(validate_connect_target("http://127.0.0.1:7509/v2/contract/web/App1/", "plainnonce", true).is_ok());
+
+        // Foreign origins may never target /v{1,2}/contract/web/* or request wd1.* delegations.
+        assert!(validate_connect_target("https://attacker.example/v1/contract/web/FH1/", "wd1.abcd.n1", false).is_err());
+        assert!(validate_connect_target("https://attacker.example/v1/contract/web/FH1/", "plainnonce", false).is_err());
+        assert!(validate_connect_target("https://attacker.example/v2/contract/web/FH1/", "plainnonce", false).is_err());
+        assert!(validate_connect_target("https://attacker.example/login", "wd1.abcd.n1", false).is_err());
+        assert!(validate_connect_target("https://attacker.example/login", "WD1.abcd.n1", false).is_err());
+
+        // Foreign ordinary web paths with non-delegation challenges remain allowed (including multi-byte UTF-8).
+        assert!(validate_connect_target("https://example.com/auth/callback", "nonce123", false).is_ok());
+        assert!(validate_connect_target("https://example.com/auth/callback", "a🚀", false).is_ok());
+        assert!(!is_wd1_delegation("a🚀"));
+        assert!(is_wd1_delegation("wd1.abc"));
+        assert!(is_wd1_delegation("WD1.abc"));
+    }
+
+    #[test]
+    fn same_node_origin_handles_exact_loopback_and_rejects_mismatches() {
+        // Exact match and default port normalization.
+        assert!(same_node_origin("https://viso.example", "https://viso.example"));
+        assert!(same_node_origin("https://viso.example", "https://viso.example:443"));
+        assert!(same_node_origin("https://VISO.EXAMPLE:443", "https://viso.example"));
+        assert!(same_node_origin("http://viso.example:80", "http://viso.example"));
+
+        // Equivalent loopback hosts on the same scheme and port.
+        assert!(same_node_origin("http://127.0.0.1:7509", "http://localhost:7509"));
+        assert!(same_node_origin("http://localhost:7509", "http://127.0.0.1:7509"));
+        assert!(same_node_origin("http://127.0.0.1:7509", "http://[::1]:7509"));
+        assert!(same_node_origin("http://localhost:7509", "http://[::1]:7509"));
+
+        // Mismatched port or scheme.
+        assert!(!same_node_origin("http://127.0.0.1:7509", "http://localhost:5173"));
+        assert!(!same_node_origin("http://127.0.0.1:7509", "https://127.0.0.1:7509"));
+        assert!(!same_node_origin("http://localhost:7509", "https://localhost:7509"));
+
+        // Subdomains, external hosts, malformed origins, and opaque "null".
+        assert!(!same_node_origin("http://127.0.0.1:7509", "http://evil.localhost:7509"));
+        assert!(!same_node_origin("http://127.0.0.1:7509", "http://attacker.example:7509"));
+        assert!(!same_node_origin("https://viso.example", "https://attacker.example"));
+        assert!(!same_node_origin("null", "null"));
+        assert!(!same_node_origin("http://127.0.0.1:7509/", "http://127.0.0.1:7509"));
+        assert!(!same_node_origin("http://user@127.0.0.1:7509", "http://127.0.0.1:7509"));
+        assert!(!same_node_origin("http://::1:7509", "http://127.0.0.1:7509"));
     }
 }
