@@ -5,7 +5,7 @@ use dioxus::prelude::*;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use serde_bytes::ByteBuf;
 use viso_core::delegate_api::{
-    IdentityEntry, IdentityMeta, WhoiamDelegateRequest, KEY_META, KEY_SEED,
+    AppGrant, IdentityEntry, IdentityMeta, WhoiamDelegateRequest, KEY_META, KEY_SEED,
 };
 use viso_core::derive::identity_signing_key;
 use viso_core::resources::{check_avatar_bytes, check_profile, ProfileV1, SLOT_AVATAR, SLOT_PROFILE};
@@ -307,6 +307,7 @@ pub async fn set_persona_hidden(index: u32, hidden: bool) -> Result<(), String> 
 pub async fn forget_destroyed_persona(index: u32) -> Result<(), String> {
     let mut meta = META.read().clone();
     meta.identities.retain(|e| e.index != index);
+    meta.app_grants.retain(|g| g.index != index);
     meta.next_index = meta.next_index.max(index + 1);
     store_meta(&meta).await?;
     for prov in ["github", "google"] {
@@ -876,6 +877,7 @@ pub async fn destroy_identity(index: u32) -> Result<(), String> {
 
     let mut meta = META.read().clone();
     meta.identities.retain(|e| e.index != index);
+    meta.app_grants.retain(|g| g.index != index);
     store_meta(&meta).await?;
     IDENTITY_STATES.write().remove(&pk.to_bytes());
     *VIEW.write() = View::Home;
@@ -900,12 +902,39 @@ fn callback_url(return_url: &str, params: &str) -> String {
     }
 }
 
+/// Remember which app key an approved sign-in authorized, so it can be revoked
+/// later. `signed_challenge` comes from [`connect_ok_url`]; a plain sign-in
+/// authorizes no key and stores nothing.
+pub async fn record_app_grant(
+    index: u32,
+    req: &ConnectRequest,
+    signed_challenge: &str,
+    time_ms: u64,
+) -> Result<(), String> {
+    let Some(key) = viso_core::app_keys::app_key_of(signed_challenge) else {
+        return Ok(());
+    };
+    let app = viso_core::connect::app_scope_for(&req.actual_return_base, req.same_node)
+        .unwrap_or_else(|| req.actual_return_base.clone());
+    let mut meta = META.peek().clone();
+    meta.record_grant(AppGrant { index, key, app, time_ms });
+    store_meta(&meta).await
+}
+
+/// Publish the revocation of an app key (hex) for this persona.
+pub async fn revoke_app_key(index: u32, app_key: &str) -> Result<(), String> {
+    use viso_core::app_keys::{normalize_app_key, revoked_slot, REVOKED_CONTENT};
+    let key = normalize_app_key(app_key.trim()).ok_or("an app key is 64 hex characters")?;
+    publish_slot(index, &revoked_slot(&key), REVOKED_CONTENT.to_vec()).await
+}
+
 /// The signed approval callback URL: proof that this persona's key consented
 /// to identify to `req.origin` for this challenge, at this time.
 /// If `req.request_key` is true, Viso derives an app secret deterministically from the persona and app scope,
 /// delegates `wd1.<app_pubkey>.<nonce>` in the signed proof, and returns
 /// `#esk=<viso_epk_hex>.<ciphertext_hex>`: the secret sealed to `req.client_epk` (see [`seal_app_secret`]).
-pub fn connect_ok_url(index: u32, req: &ConnectRequest, time_ms: u64) -> Result<String, String> {
+/// Returns `(url, signed challenge)`.
+pub fn connect_ok_url(index: u32, req: &ConnectRequest, time_ms: u64) -> Result<(String, String), String> {
     viso_core::connect::validate_connect_target(&req.actual_return_base, &req.challenge, req.same_node)?;
     let sk = signing_key(index)?;
     let pk = sk.verifying_key();
@@ -949,7 +978,7 @@ pub fn connect_ok_url(index: u32, req: &ConnectRequest, time_ms: u64) -> Result<
             url.push_str(&frag);
         }
     }
-    Ok(url)
+    Ok((url, challenge_to_sign))
 }
 
 /// Seal `secret` to the app's X25519 public key using only primitives WebCrypto
@@ -1150,7 +1179,9 @@ mod tests {
                 client_epk: Some(*x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from([7u8; 32])).as_bytes()),
                 client_kek: None,
             };
-            let url = super::connect_ok_url(0, &req, 1000).unwrap();
+            let (url, signed) = super::connect_ok_url(0, &req, 1000).unwrap();
+            assert!(url.contains(&format!("challenge={signed}&")));
+            assert!(viso_core::app_keys::app_key_of(&signed).is_some());
             assert!(url.contains("viso=ok"));
             assert!(url.contains("#esk="));
             assert!(!url.contains("sk="), "plaintext secret must not be in the url");
@@ -1206,7 +1237,7 @@ mod tests {
                 client_epk: req.client_epk,
                 client_kek: None,
             };
-            let demo_url = super::connect_ok_url(0, &demo_req, 1000).unwrap();
+            let (demo_url, _) = super::connect_ok_url(0, &demo_req, 1000).unwrap();
             let app_pk_of = |u: &str| u.split("challenge=wd1.").nth(1).unwrap().split('.').next().unwrap().to_string();
             assert_ne!(app_pk_of(&url), app_pk_of(&demo_url));
             VNode::empty()

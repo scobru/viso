@@ -34,7 +34,8 @@ const pk = viso.verifyCallback(await loadChallenge());
 const id = await viso.fetchIdentity(pk);
 // { pubkey, profile: {name, bio} | null, avatar: Uint8Array | null,
 //   anteBits: number | null, poh: [{provider, tier, epoch, keyId}],
-//   ghostkey: {fingerprint, info} | null }
+//   ghostkey: {fingerprint, info} | null,
+//   revokedAppKeys: {[appKeyHex]: {ts, sig}} }
 if ((id.anteBits ?? 0) < 16) { /* your anti-spam policy */ }
 ```
 

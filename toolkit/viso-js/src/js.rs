@@ -49,7 +49,9 @@ pub fn verify_callback(expected_challenge: &str, base: Option<String>) -> Result
 /// Load and verify a persona's public identity:
 /// `{ pubkey, profile: {name, bio} | null, avatar: Uint8Array | null,
 ///    anteBits: number | null, poh: [{provider, tier, epoch, keyId}],
-///    ghostkey: {fingerprint, info} | null }`.
+///    ghostkey: {fingerprint, info} | null,
+///    revokedAppKeys: {[appKeyHex]: {ts, sig}} }`. A `wd1.` certificate for a
+/// listed key is void when its `ts` is not newer than the revocation's.
 /// Throws if the persona is unknown, destroyed, or its state does not verify.
 /// `wsUrl`: node client API, default: the node that served this page.
 #[wasm_bindgen(js_name = fetchIdentity)]
@@ -79,6 +81,15 @@ pub async fn fetch_identity(pubkey: &str, ws_url: Option<String>) -> Result<JsVa
         })
         .collect();
     js_sys::Reflect::set(&out, &"poh".into(), &poh).expect("set on plain object");
+    let revoked = js_sys::Object::new();
+    for (key, slot) in id.revoked_app_keys {
+        let r = obj(&[
+            ("ts", (slot.time_ms as f64).into()),
+            ("sig", data_encoding::HEXLOWER.encode(&slot.sig.to_bytes()).into()),
+        ]);
+        js_sys::Reflect::set(&revoked, &key.into(), &r).expect("set on plain object");
+    }
+    js_sys::Reflect::set(&out, &"revokedAppKeys".into(), &revoked).expect("set on plain object");
     Ok(out)
 }
 
