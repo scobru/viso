@@ -10,7 +10,7 @@ everywhere.
   (back up the seed once, every persona — even future ones — is
   recoverable). Personas are unlinkable in public.
 - Each persona has a **public contract** (address derived from its pubkey)
-  holding signed resource slots: `avatar`, `profile`, `ante`, `poh:*` (e.g. `poh:github`, `poh:google`), `ghostkey`, `revoked:<app key>`, and more in the future.
+  holding signed resource slots: `avatar`, `profile`, `ante`, `poh:*` (e.g. `poh:github`, `poh:google`), `ghostkey`, and more in the future.
   See [docs/resources.md](docs/resources.md) for slot specifications and [docs/dapp-integration.md](docs/dapp-integration.md) for the dApp integration guide.
 - Built-in **persona level** (`ante` slot): a proof of commitment (PoW blake3)
   ground in the UI and signed by the persona's own key (displayed as `Seeded · 16b`, `Forged · 20b`, `Veteran · 24b` commitment badges), so apps can distinguish
@@ -45,7 +45,7 @@ everywhere.
 
 - [**Integrating Viso into a dApp**](docs/dapp-integration.md): Step-by-step guide with **TypeScript / JavaScript** and **Rust** examples for the Connect flow ("Sign in with Viso"), profile reading, avatar loading, `ante` / `poh:github` anti-Sybil policies, and writing as a persona through a delegated app key, and honouring its revocation.
 - [**Mining & Proof of Commitment (`ante`)**](docs/mining-and-ante.md): Everything about persona-level mining, BLAKE3 PoW mechanics, grinding in the UI, and implementing anti-spam policies.
-- [**Public Resources & Slots Specification**](docs/resources.md): Full specification of slots (`profile`, `avatar`, `ante`, `poh:*`, `ghostkey`, `revoked:*`), lifecycle rules, and wire formats.
+- [**Public Resources & Slots Specification**](docs/resources.md): Full specification of slots (`profile`, `avatar`, `ante`, `poh:*`), lifecycle rules, and wire formats.
 - [**Gatekeeper Deployment & Issuer Sync**](gatekeeper/README.md): Running `viso-gatekeeper` locally or on CapRover and syncing issuer keys with [scripts/sync-poh-issuers.ps1](scripts/sync-poh-issuers.ps1).
 
 ## Consuming a Viso persona (Rust)
