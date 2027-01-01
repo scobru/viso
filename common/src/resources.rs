@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 
 pub const SLOT_PROFILE: &str = "profile";
 pub const SLOT_AVATAR: &str = "avatar";
+/// User-defined profile fields: CBOR `Vec<FieldV1>`, in display order.
+pub const SLOT_FIELDS: &str = "fields";
 /// Optional Freenet ghostkey proof (see `ghostkey` module, feature `ghostkey`).
 pub const SLOT_GHOSTKEY: &str = "ghostkey";
 /// Prefix for anonymous Proof-of-Personhood attestation slots (`poh:<provider>`).
@@ -22,6 +24,9 @@ pub fn poh_slot(provider: &str) -> String {
 
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_BIO_CHARS: usize = 280;
+pub const MAX_FIELDS: usize = 16;
+pub const MAX_FIELD_NAME_CHARS: usize = 32;
+pub const MAX_FIELD_VALUE_CHARS: usize = 280;
 pub const MAX_AVATAR_BYTES: usize = 128 * 1024;
 pub const MIN_AVATAR_DIM: u32 = 64;
 pub const MAX_AVATAR_DIM: u32 = 512;
@@ -40,6 +45,42 @@ pub fn check_profile(p: &ProfileV1) -> Result<(), String> {
         return Err(format!("bio exceeds {MAX_BIO_CHARS} characters"));
     }
     Ok(())
+}
+
+/// One user-defined profile field. Both halves are untrusted plain text.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct FieldV1 {
+    pub name: String,
+    pub value: String,
+}
+
+pub fn check_fields(fields: &[FieldV1]) -> Result<(), String> {
+    if fields.len() > MAX_FIELDS {
+        return Err(format!("more than {MAX_FIELDS} fields"));
+    }
+    for (i, f) in fields.iter().enumerate() {
+        if f.name.trim().is_empty() {
+            return Err("every field needs a name".into());
+        }
+        if f.name.chars().count() > MAX_FIELD_NAME_CHARS {
+            return Err(format!("field name exceeds {MAX_FIELD_NAME_CHARS} characters"));
+        }
+        if f.value.chars().count() > MAX_FIELD_VALUE_CHARS {
+            return Err(format!("field {:?} exceeds {MAX_FIELD_VALUE_CHARS} characters", f.name));
+        }
+        // Apps look fields up by name, so a name must mean one value.
+        if fields[..i].iter().any(|g| g.name == f.name) {
+            return Err(format!("two fields are named {:?}", f.name));
+        }
+    }
+    Ok(())
+}
+
+/// Decode and check a `fields` slot.
+pub fn parse_fields(bytes: &[u8]) -> Result<Vec<FieldV1>, String> {
+    let fields: Vec<FieldV1> = crate::from_cbor(bytes)?;
+    check_fields(&fields)?;
+    Ok(fields)
 }
 
 /// Container sniff only — PNG or WebP magic and the byte cap. Pixel
@@ -78,6 +119,22 @@ mod tests {
             bio: "x".repeat(MAX_BIO_CHARS + 1)
         })
         .is_err());
+    }
+
+    #[test]
+    fn fields_limits_and_round_trip() {
+        let f = |name: &str, value: &str| FieldV1 { name: name.into(), value: value.into() };
+        let ok = vec![f("website", "https://example.org"), f("pronouns", "")];
+        assert_eq!(parse_fields(&crate::to_cbor(&ok).unwrap()).unwrap(), ok);
+
+        let many: Vec<_> = (0..=MAX_FIELDS).map(|i| f(&i.to_string(), "x")).collect();
+        assert!(check_fields(&many[1..]).is_ok());
+        assert!(check_fields(&many).is_err(), "too many");
+        assert!(check_fields(&[f(" ", "x")]).is_err(), "blank name");
+        assert!(check_fields(&[f("a", "1"), f("a", "2")]).is_err(), "duplicate name");
+        assert!(check_fields(&[f(&"n".repeat(MAX_FIELD_NAME_CHARS + 1), "x")]).is_err());
+        assert!(check_fields(&[f("a", &"v".repeat(MAX_FIELD_VALUE_CHARS + 1))]).is_err());
+        assert!(parse_fields(b"garbage").is_err());
     }
 
     #[test]

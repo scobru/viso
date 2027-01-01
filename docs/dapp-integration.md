@@ -19,6 +19,7 @@ Ready-to-use implementations are provided for both **TypeScript / JavaScript** (
 - **Each persona has a public contract** on Freenet whose address is computed directly from its public key and the Viso identity contract code.
 - **Contract state is composed of signed slots**:
   - `profile`: CBOR object containing `{ name: string, bio: string }`.
+  - `fields`: User-defined profile fields, a CBOR array of `{ name: string, value: string }`.
   - `avatar`: Raw PNG or WebP image bytes (≤ 128 KiB).
   - `ante`: Cryptographic proof-of-work commitment (BLAKE3) signed by the persona.
   - `poh:<provider>`: Anonymous Blind-RSA Proof-of-Personhood attestations (`poh:github`, `poh:google`).
@@ -208,6 +209,11 @@ if let Some(profile) = identity.profile {
     println!("Bio: {}", profile.bio);
 }
 
+// Custom fields the user added (plain text, not verified facts)
+for field in &identity.fields {
+    println!("{}: {}", field.name, field.value);
+}
+
 // Avatar
 if let Some(avatar_png_bytes) = identity.avatar {
     println!("Avatar size: {} bytes", avatar_png_bytes.len());
@@ -228,6 +234,7 @@ In a web dApp, connect to the Freenet WebSocket API (`ws://127.0.0.1:7509/v1/con
 3. Verify the individual slot signatures with the persona's public key.
 4. Render:
    - `profile`: display `name` (max 64 chars) and `bio` (max 280 chars) as plain text.
+   - `fields`: display each `name` and `value` as plain text; link a value only if it is an `http(s)` URL.
    - `avatar`: convert PNG bytes to an `object URL` or `data:image/png;base64,...`.
    - `ante`: check `ante_bits`.
 

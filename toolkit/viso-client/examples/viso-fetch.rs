@@ -57,10 +57,13 @@ fn main() {
                 }
                 None => println!("avatar    (none)"),
             }
+            for f in &id.fields {
+                println!("field     {}: {}", f.name, f.value);
+            }
             let extra: Vec<&String> = id
                 .raw_slots
                 .keys()
-                .filter(|k| k.as_str() != "profile" && k.as_str() != "avatar")
+                .filter(|k| !["profile", "avatar", "fields"].contains(&k.as_str()))
                 .collect();
             if !extra.is_empty() {
                 println!("extra     {extra:?}");

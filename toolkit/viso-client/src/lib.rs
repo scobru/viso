@@ -20,7 +20,7 @@ use freenet_stdlib::client_api::{ClientError, ContractError, ErrorKind, RequestE
 use freenet_stdlib::prelude::*;
 
 use viso_core::merge::validate_full;
-use viso_core::resources::{ProfileV1, SLOT_AVATAR, SLOT_POH_PREFIX, SLOT_PROFILE};
+use viso_core::resources::{FieldV1, ProfileV1, SLOT_AVATAR, SLOT_FIELDS, SLOT_POH_PREFIX, SLOT_PROFILE};
 use viso_core::state::{IdentityParamsV1, IdentityStateV1, SignedSlot};
 pub use viso_core::{app_keys, delegation};
 
@@ -59,6 +59,9 @@ pub struct Identity {
     pub pubkey: VerifyingKey,
     pub profile: Option<ProfileV1>,
     pub avatar: Option<Vec<u8>>,
+    /// User-defined profile fields, in the user's order. Empty if absent or
+    /// malformed. Plain text chosen by the persona's owner, not verified facts.
+    pub fields: Vec<FieldV1>,
     /// Proof-of-commitment level (leading-zero bits) from the `ante` slot,
     /// already verified for this key and purpose. Apply your own threshold.
     pub ante_bits: Option<u32>,
@@ -77,6 +80,11 @@ pub struct Identity {
 }
 
 impl Identity {
+    /// Value of the user-defined field called exactly `name`, if any.
+    pub fn field(&self, name: &str) -> Option<&str> {
+        self.fields.iter().find(|f| f.name == name).map(|f| f.value.as_str())
+    }
+
     /// Returns the first verified PoH badge for `provider` (e.g. `"github"`), if any.
     pub fn poh_badge(&self, provider: &str) -> Option<&viso_core::poh::PohBadge> {
         self.poh.iter().find(|b| b.provider == provider)
@@ -176,6 +184,10 @@ pub(crate) fn identity_from_state(
             Ok(b.clone())
         })
         .transpose()?;
+    let fields = raw_slots
+        .get(SLOT_FIELDS)
+        .and_then(|b| viso_core::resources::parse_fields(b).ok())
+        .unwrap_or_default();
     let ante_bits = raw_slots
         .get(viso_ante::SLOT_ANTE)
         .map(|b| viso_ante::verify_slot(pk, b).map_err(FetchError::Malformed))
@@ -192,6 +204,7 @@ pub(crate) fn identity_from_state(
         pubkey: *pk,
         profile,
         avatar,
+        fields,
         ante_bits,
         ghostkey,
         poh,
@@ -424,6 +437,24 @@ mod tests {
             identity_from_state(&pk, &state),
             Err(FetchError::Malformed(_))
         ));
+    }
+
+    #[test]
+    fn fields_slot_read_and_malformed_one_omitted() {
+        let sk = key();
+        let pk = sk.verifying_key();
+        let with_slot = |bytes: Vec<u8>| {
+            let mut state = IdentityStateV1::default();
+            state.slots.insert(SLOT_FIELDS.into(), sign_slot(&sk, SLOT_FIELDS, 100, bytes));
+            identity_from_state(&pk, &state).unwrap()
+        };
+        let fields = vec![FieldV1 { name: "website".into(), value: "https://example.org".into() }];
+        let id = with_slot(viso_core::to_cbor(&fields).unwrap());
+        assert_eq!(id.field("website"), Some("https://example.org"));
+        assert_eq!(id.field("email"), None);
+
+        assert!(with_slot(b"garbage".to_vec()).fields.is_empty());
+        assert!(with_slot(vec![]).fields.is_empty(), "tombstone");
     }
 
     #[test]

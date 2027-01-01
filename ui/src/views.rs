@@ -2,7 +2,11 @@
 
 use dioxus::prelude::*;
 #[allow(unused_imports)]
-use viso_core::resources::{ProfileV1, MAX_AVATAR_BYTES, MAX_BIO_CHARS, MAX_NAME_CHARS, SLOT_AVATAR, SLOT_PROFILE};
+use viso_core::resources::{
+    parse_fields, FieldV1, ProfileV1, MAX_AVATAR_BYTES, MAX_BIO_CHARS, MAX_FIELDS,
+    MAX_FIELD_NAME_CHARS, MAX_FIELD_VALUE_CHARS, MAX_NAME_CHARS, SLOT_AVATAR, SLOT_FIELDS,
+    SLOT_PROFILE,
+};
 
 use crate::actions;
 #[allow(unused_imports)]
@@ -52,6 +56,11 @@ fn published_profile(index: u32) -> Option<ProfileV1> {
         }
         viso_core::from_cbor(&slot.bytes).ok()
     })
+}
+
+fn published_fields(index: u32) -> Vec<FieldV1> {
+    with_published(index, |state| parse_fields(&state.slots.get(SLOT_FIELDS)?.bytes).ok())
+        .unwrap_or_default()
 }
 
 fn published_avatar(index: u32) -> Option<Vec<u8>> {
@@ -1590,6 +1599,7 @@ fn Detail(index: u32) -> Element {
                 if !save_err.read().is_empty() { p { class: "error", "{save_err}" } }
             }
 
+            PersonaFields { index }
             PersonaLevel { index }
             PersonaGhostkey { index }
             PersonaPohCard { index, provider: "github" }
@@ -1628,6 +1638,113 @@ fn Detail(index: u32) -> Element {
             }
         }
     }
+}
+
+/// Custom profile fields. Rendered only once the persona's state has arrived
+/// (see `Detail`), so the draft never starts from a pending, empty list.
+#[component]
+fn PersonaFields(index: u32) -> Element {
+    let published = published_fields(index);
+    let mut draft = use_signal(|| None::<Vec<FieldV1>>);
+    let mut busy = use_signal(|| false);
+    let mut msg = use_signal(String::new);
+    let mut err = use_signal(String::new);
+
+    let editing = draft.read().clone();
+    rsx! {
+        div { class: "card",
+            h3 { "Custom fields" }
+            p { class: "muted", "Anything else you want apps to show: a website, pronouns, a contact. Public, like the rest of your profile." }
+            if let Some(rows) = editing {
+                for (i, f) in rows.iter().enumerate() {
+                    div { class: "field-row", key: "{i}",
+                        input {
+                            value: "{f.name}",
+                            maxlength: "{MAX_FIELD_NAME_CHARS}",
+                            placeholder: "name",
+                            aria_label: "Field {i + 1} name",
+                            disabled: *busy.read(),
+                            oninput: move |e| if let Some(d) = draft.write().as_mut() { d[i].name = e.value() },
+                        }
+                        input {
+                            value: "{f.value}",
+                            maxlength: "{MAX_FIELD_VALUE_CHARS}",
+                            placeholder: "value",
+                            aria_label: "Field {i + 1} value",
+                            disabled: *busy.read(),
+                            oninput: move |e| if let Some(d) = draft.write().as_mut() { d[i].value = e.value() },
+                        }
+                        button { class: "ghost", disabled: *busy.read(),
+                            aria_label: "Remove field {i + 1}",
+                            onclick: move |_| if let Some(d) = draft.write().as_mut() { d.remove(i); },
+                            "remove"
+                        }
+                    }
+                }
+                div { class: "row",
+                    if rows.len() < MAX_FIELDS {
+                        button { class: "ghost", disabled: *busy.read(),
+                            onclick: move |_| if let Some(d) = draft.write().as_mut() { d.push(FieldV1::default()) },
+                            "add field"
+                        }
+                    }
+                    if trimmed_fields(&rows) != published {
+                        button { class: "primary", disabled: *busy.read(),
+                            onclick: move |_| {
+                                busy.set(true);
+                                err.set(String::new());
+                                msg.set(String::new());
+                                let fields = trimmed_fields(&rows);
+                                spawn(async move {
+                                    match actions::save_fields(index, fields).await {
+                                        Ok(()) => {
+                                            draft.set(None);
+                                            msg.set("published ✓".into());
+                                            spawn(async move { crate::sleep_ms(2500).await; msg.set(String::new()); });
+                                        }
+                                        Err(e) => err.set(e),
+                                    }
+                                    busy.set(false);
+                                });
+                            },
+                            if *busy.read() { "Publishing…" } else { "Publish" }
+                        }
+                    }
+                    button { class: "ghost", disabled: *busy.read(),
+                        onclick: move |_| {
+                            draft.set(None);
+                            err.set(String::new());
+                        },
+                        "cancel"
+                    }
+                }
+            } else {
+                for f in published.iter() {
+                    label { "{f.name}" }
+                    p { class: "field-value", if f.value.is_empty() { "—" } else { "{f.value}" } }
+                }
+                div { class: "row",
+                    button { class: "ghost",
+                        onclick: {
+                            let start = if published.is_empty() { vec![FieldV1::default()] } else { published.clone() };
+                            move |_| draft.set(Some(start.clone()))
+                        },
+                        if published.is_empty() { "add a field" } else { "edit fields" }
+                    }
+                    if !msg.read().is_empty() { span { class: "ok", "{msg}" } }
+                }
+            }
+            if !err.read().is_empty() { p { class: "error", "{err}" } }
+        }
+    }
+}
+
+/// What a draft publishes: trimmed, without the rows left entirely blank.
+fn trimmed_fields(rows: &[FieldV1]) -> Vec<FieldV1> {
+    rows.iter()
+        .map(|f| FieldV1 { name: f.name.trim().into(), value: f.value.trim().into() })
+        .filter(|f| !(f.name.is_empty() && f.value.is_empty()))
+        .collect()
 }
 
 /// Public key, contract ID, and optional private key reveal/export cards for a persona.

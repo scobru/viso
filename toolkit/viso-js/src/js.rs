@@ -48,6 +48,7 @@ pub fn verify_callback(expected_challenge: &str, base: Option<String>) -> Result
 
 /// Load and verify a persona's public identity:
 /// `{ pubkey, profile: {name, bio} | null, avatar: Uint8Array | null,
+///    fields: [{name, value}],
 ///    anteBits: number | null, poh: [{provider, tier, epoch, keyId}],
 ///    ghostkey: {fingerprint, info} | null,
 ///    revokedAppKeys: {[appKeyHex]: {ts, sig}} }`. A `wd1.` certificate for a
@@ -81,6 +82,12 @@ pub async fn fetch_identity(pubkey: &str, ws_url: Option<String>) -> Result<JsVa
         })
         .collect();
     js_sys::Reflect::set(&out, &"poh".into(), &poh).expect("set on plain object");
+    let fields: js_sys::Array = id
+        .fields
+        .into_iter()
+        .map(|f| obj(&[("name", f.name.into()), ("value", f.value.into())]))
+        .collect();
+    js_sys::Reflect::set(&out, &"fields".into(), &fields).expect("set on plain object");
     let revoked = js_sys::Object::new();
     for (key, slot) in id.revoked_app_keys {
         let r = obj(&[

@@ -8,7 +8,10 @@ use viso_core::delegate_api::{
     AppGrant, IdentityEntry, IdentityMeta, WhoiamDelegateRequest, KEY_META, KEY_SEED,
 };
 use viso_core::derive::identity_signing_key;
-use viso_core::resources::{check_avatar_bytes, check_profile, ProfileV1, SLOT_AVATAR, SLOT_PROFILE};
+use viso_core::resources::{
+    check_avatar_bytes, check_fields, check_profile, FieldV1, ProfileV1, SLOT_AVATAR, SLOT_FIELDS,
+    SLOT_PROFILE,
+};
 use viso_core::state::{sign_destroy, sign_slot, IdentityStateV1};
 
 use crate::api;
@@ -459,6 +462,13 @@ pub async fn save_profile(index: u32, name: String, bio: String) -> Result<(), S
     };
     check_profile(&profile)?;
     publish_slot(index, SLOT_PROFILE, viso_core::to_cbor(&profile)?).await
+}
+
+/// Replace this persona's custom fields; an empty list deletes the slot.
+pub async fn save_fields(index: u32, fields: Vec<FieldV1>) -> Result<(), String> {
+    check_fields(&fields)?;
+    let bytes = if fields.is_empty() { vec![] } else { viso_core::to_cbor(&fields)? };
+    publish_slot(index, SLOT_FIELDS, bytes).await
 }
 
 pub async fn publish_avatar(index: u32, png: Vec<u8>) -> Result<(), String> {
