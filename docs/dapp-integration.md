@@ -4,7 +4,7 @@ This guide explains how to integrate **Viso** into your Freenet application:
 1. **Connect Flow ("Sign in with Viso")**: Authenticate users without passwords or centralized servers.
 2. **Reading Persona Data**: Retrieve public profiles (`name`, `bio`) and avatars.
 3. **Anti-Spam & Sybil Resistance**: Verify the persona's proof-of-commitment level (`ante` slot) and anonymous Proof-of-Personhood (`poh:github` slot).
-4. **Writing as a persona**: let one sign-in authorize an app key that signs your contract writes.
+4. **Writing as a persona**: let one sign-in authorize an app key that signs your contract writes, and honour its revocation.
 5. **Policy Gating with GitHub PoH (`poh:github`)**: Require a verified GitHub account (via Blind RSA, zero linkability) in Rust or TypeScript.
 
 Ready-to-use implementations are provided for both **TypeScript / JavaScript** (for web dApps) and **Rust** (for backend/native nodes).
@@ -23,6 +23,7 @@ Ready-to-use implementations are provided for both **TypeScript / JavaScript** (
   - `ante`: Cryptographic proof-of-work commitment (BLAKE3) signed by the persona.
   - `poh:<provider>`: Anonymous Blind-RSA Proof-of-Personhood attestations (`poh:github`, `poh:google`).
   - `ghostkey`: Optional Freenet ghostkey certificate bundle bound to the persona pubkey.
+  - `revoked:<app key>`: Revocation of an app key the persona authorized (section 5).
 - The serving node is untrusted: consumers verify Ed25519 signatures and PoW client-side.
 
 ---
@@ -339,7 +340,7 @@ const id = await viso.fetchIdentity(persona);          // viso-js
 const revoked = cert.ts <= (id.revokedAppKeys[appKey]?.ts ?? -1);
 ```
 
-A `destroyed` persona voids all its certificates. A node can withhold a revocation but not forge one, so a failed or stale fetch means "unknown", not "not revoked".
+A destroyed persona publishes no slots, so it can no longer revoke a key (and its earlier revocations are gone from the state); `fetch` reports it as destroyed. It can still sign in with Viso, so whether to accept its writes is your app's decision. A node can withhold a revocation but not forge one, so a failed or stale fetch means "unknown", not "not revoked".
 
 **2. In your contract (stops the writes for everyone).** The contract cannot see the identity contract's state by itself, but a revocation is signed by the persona and verifies offline, so anyone can hand it over. Typically your web app does, when it notices one:
 

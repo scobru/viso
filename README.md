@@ -10,7 +10,7 @@ everywhere.
   (back up the seed once, every persona — even future ones — is
   recoverable). Personas are unlinkable in public.
 - Each persona has a **public contract** (address derived from its pubkey)
-  holding signed resource slots: `avatar`, `profile`, `ante`, `poh:*` (e.g. `poh:github`, `poh:google`), `ghostkey`, and more in the future.
+  holding signed resource slots: `avatar`, `profile`, `ante`, `poh:*` (e.g. `poh:github`, `poh:google`), `ghostkey`, `revoked:<app key>`, and more in the future.
   See [docs/resources.md](docs/resources.md) for slot specifications and [docs/dapp-integration.md](docs/dapp-integration.md) for the dApp integration guide.
 - Built-in **persona level** (`ante` slot): a proof of commitment (PoW blake3)
   ground in the UI and signed by the persona's own key (displayed as `Seeded · 16b`, `Forged · 20b`, `Veteran · 24b` commitment badges), so apps can distinguish
@@ -22,6 +22,7 @@ everywhere.
   link it to the Viso public key.
 - The **delegate** is an origin-isolated secret store on your node
   holding the seed; all key derivation and signing happen in the UI.
+- **Revoking app keys**: signing in to some apps authorizes an app key that signs as your persona. The persona page lists the keys approved on this device under "Authorized apps" and can revoke them by publishing a signed `revoked:<app key>` slot. Only apps that check revocations obey them. See "Honouring revocations" in Section 5 of [docs/dapp-integration.md](docs/dapp-integration.md#honouring-revocations).
 - **Destroying & Delegating** a persona: destroying publishes a signed permanent marker so public slots on Freenet can no longer be updated, while keeping the Ed25519 key available on your device (`Share with apps`, `Export private key`, local-only label renaming, and `"Sign in with Viso"`). Any persona — including a destroyed one — can issue a dual-signed **`DelegationProofV1`** certificate handing off mutable identity slots (e.g., `profile`, `avatar`, `poh:github`) to an active persona for a specific app (`radica`) or globally (`*`). See Section 7 of [docs/dapp-integration.md](docs/dapp-integration.md).
 - **Hiding a persona** from the grid (live or destroyed) is a local-only toggle on its detail page — it never touches Freenet state, badges or the key itself, just this device's view.
 
@@ -42,9 +43,9 @@ everywhere.
 
 ## Guides & Documentation
 
-- [**Integrating Viso into a dApp**](docs/dapp-integration.md): Step-by-step guide with **TypeScript / JavaScript** and **Rust** examples for the Connect flow ("Sign in with Viso"), profile reading, avatar loading, `ante` / `poh:github` anti-Sybil policies, and writing as a persona through a delegated app key.
+- [**Integrating Viso into a dApp**](docs/dapp-integration.md): Step-by-step guide with **TypeScript / JavaScript** and **Rust** examples for the Connect flow ("Sign in with Viso"), profile reading, avatar loading, `ante` / `poh:github` anti-Sybil policies, and writing as a persona through a delegated app key, and honouring its revocation.
 - [**Mining & Proof of Commitment (`ante`)**](docs/mining-and-ante.md): Everything about persona-level mining, BLAKE3 PoW mechanics, grinding in the UI, and implementing anti-spam policies.
-- [**Public Resources & Slots Specification**](docs/resources.md): Full specification of slots (`profile`, `avatar`, `ante`, `poh:*`), lifecycle rules, and wire formats.
+- [**Public Resources & Slots Specification**](docs/resources.md): Full specification of slots (`profile`, `avatar`, `ante`, `poh:*`, `ghostkey`, `revoked:*`), lifecycle rules, and wire formats.
 - [**Gatekeeper Deployment & Issuer Sync**](gatekeeper/README.md): Running `viso-gatekeeper` locally or on CapRover and syncing issuer keys with [scripts/sync-poh-issuers.ps1](scripts/sync-poh-issuers.ps1).
 
 ## Consuming a Viso persona (Rust)
