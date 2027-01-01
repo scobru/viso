@@ -37,9 +37,32 @@ pub struct IdentityMeta {
     /// meta decodable; [`IdentityMeta::alloc_index`] covers the 0 it decodes to.
     #[serde(default)]
     pub next_index: u32,
+    /// App keys authorized from this device, oldest first, so the user can
+    /// find and revoke them. Local only: never published.
+    #[serde(default)]
+    pub app_grants: Vec<AppGrant>,
+}
+
+/// One `wd1.<app key>` sign-in approved on this device.
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct AppGrant {
+    /// Persona index.
+    pub index: u32,
+    /// App key, lowercase hex.
+    pub key: String,
+    /// Which app, as [`crate::connect::app_scope_for`] names it.
+    pub app: String,
+    /// When the latest certificate for this key was signed.
+    pub time_ms: u64,
 }
 
 impl IdentityMeta {
+    /// Record a sign-in, replacing an earlier one for the same persona and key.
+    pub fn record_grant(&mut self, grant: AppGrant) {
+        self.app_grants.retain(|g| (g.index, &g.key) != (grant.index, &grant.key));
+        self.app_grants.push(grant);
+    }
+
     /// Next index to create under. The max-over-live fallback covers meta
     /// stored before `next_index` existed (deserialized as 0).
     pub fn alloc_index(&self) -> u32 {
@@ -87,6 +110,7 @@ mod tests {
                 hidden: false,
             }],
             next_index: 1,
+            app_grants: vec![],
         };
         let bytes = crate::to_cbor(&meta).unwrap();
         let back: IdentityMeta = crate::from_cbor(&bytes).unwrap();
@@ -123,7 +147,18 @@ mod tests {
         let bytes = crate::to_cbor(&old).unwrap();
         let meta: IdentityMeta = crate::from_cbor(&bytes).unwrap();
         assert_eq!(meta.next_index, 0);
+        assert!(meta.app_grants.is_empty());
         assert_eq!(meta.alloc_index(), 4);
+    }
+
+    #[test]
+    fn grants_are_per_persona_and_key() {
+        let grant = |index, key: &str, time_ms| AppGrant { index, key: key.into(), app: "a".into(), time_ms };
+        let mut meta = IdentityMeta::default();
+        for g in [grant(0, "k", 1), grant(1, "k", 2), grant(0, "j", 3), grant(0, "k", 4)] {
+            meta.record_grant(g);
+        }
+        assert_eq!(meta.app_grants, [grant(1, "k", 2), grant(0, "j", 3), grant(0, "k", 4)]);
     }
 
     /// Entries stored before `hidden` existed must still decode (defaults

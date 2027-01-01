@@ -851,10 +851,23 @@ fn ConnectCard(
             onclick: move |_| {
                 // Sign at click time so the timestamp is fresh; the click on
                 // this card IS the consent.
-                let result = actions::connect_ok_url(index, &req, crate::keys::now_ms())
-                    .and_then(|url| leave_to(&url))
-                    .map(|in_tab| (format!("Shared as “{display}”"), in_tab));
-                on_done.call(result);
+                let time_ms = crate::keys::now_ms();
+                let (url, signed) = match actions::connect_ok_url(index, &req, time_ms) {
+                    Ok(v) => v,
+                    Err(e) => return on_done.call(Err(e)),
+                };
+                // A same-node app replaces this page, so record the app key
+                // first. A foreign one opens a popup, which needs the click.
+                let opened = (!req.same_node).then(|| leave_to(&url));
+                let (req, display) = (req.clone(), display.clone());
+                spawn(async move {
+                    let recorded = actions::record_app_grant(index, &req, &signed, time_ms).await;
+                    let left = match opened {
+                        Some(opened) => opened.and_then(|in_tab| recorded.map(|()| in_tab)),
+                        None => recorded.and_then(|()| leave_to(&url)),
+                    };
+                    on_done.call(left.map(|in_tab| (format!("Shared as “{display}”"), in_tab)));
+                });
             },
             div { class: "id-head",
                 match avatar {
@@ -1594,6 +1607,7 @@ fn Detail(index: u32) -> Element {
 
             PersonaKeyCards { index, addr, contract_id }
             PersonaDelegationCard { index }
+            PersonaAppKeysCard { index }
 
             details { class: "card danger",
                 summary { h3 { "Danger zone" } }
@@ -1799,6 +1813,105 @@ fn PersonaKeyCards(index: u32, addr: String, contract_id: String) -> Element {
                 },
             }
             if !sk_err.read().is_empty() { p { class: "error", "{sk_err}" } }
+        }
+    }
+}
+
+/// App keys authorized through the connect flow, each revocable.
+#[component]
+fn PersonaAppKeysCard(index: u32) -> Element {
+    let mut pasted = use_signal(String::new);
+    let mut confirming = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+    let mut err = use_signal(String::new);
+
+    let revoked = with_published(index, |s| Some(viso_core::app_keys::revoked_app_keys(s))).unwrap_or_default();
+    // (key, app, revoked): this device's sign-ins, newest first, then keys
+    // revoked elsewhere or by pasting.
+    let mut rows: Vec<(String, String, bool)> = META
+        .read()
+        .app_grants
+        .iter()
+        .rev()
+        .filter(|g| g.index == index)
+        .map(|g| (g.key.clone(), g.app.clone(), revoked.get(&g.key).is_some_and(|r| g.time_ms <= r.time_ms)))
+        .collect();
+    for key in revoked.keys() {
+        if !rows.iter().any(|(k, _, _)| k == key) {
+            rows.push((key.clone(), "not signed in from this device".into(), true));
+        }
+    }
+
+    let mut revoke = move |key: String| {
+        busy.set(true);
+        err.set(String::new());
+        spawn(async move {
+            match actions::revoke_app_key(index, &key).await {
+                Ok(()) => {
+                    confirming.set(None);
+                    pasted.set(String::new());
+                }
+                Err(e) => err.set(e),
+            }
+            busy.set(false);
+        });
+    };
+
+    rsx! {
+        details { class: "card",
+            summary { h3 { "Authorized apps" } }
+            p { class: "muted",
+                "Some apps get a key that signs as this persona after you sign in. Revoking publishes a signed, public notice that the key is no longer yours. Signing in to the app again authorizes it again."
+            }
+            p { class: "muted small",
+                "Only apps that check revocations obey it. Those apps may also drop what you already posted with that key."
+            }
+            if rows.is_empty() {
+                p { class: "muted small", "No app keys recorded on this device yet." }
+            }
+            for (key, app, is_revoked) in rows {
+                div { key: "{key}",
+                    label { "{app}" }
+                    div { class: "keyrow",
+                        code { "{key}" }
+                        if is_revoked {
+                            span { class: "muted", "revoked" }
+                        } else if confirming.read().as_ref() == Some(&key) {
+                            button { class: "destructive", disabled: *busy.read(),
+                                onclick: {
+                                    let key = key.clone();
+                                    move |_| revoke(key.clone())
+                                },
+                                if *busy.read() { "Revoking…" } else { "Confirm revoke" }
+                            }
+                            button { class: "ghost", disabled: *busy.read(), onclick: move |_| confirming.set(None), "cancel" }
+                        } else {
+                            button { class: "ghost", disabled: *busy.read(),
+                                onclick: {
+                                    let key = key.clone();
+                                    move |_| confirming.set(Some(key.clone()))
+                                },
+                                "revoke"
+                            }
+                        }
+                    }
+                }
+            }
+            label { r#for: "revoke-key-{index}", "Revoke a key authorized on another device (hex)" }
+            input {
+                id: "revoke-key-{index}",
+                value: "{pasted}",
+                placeholder: "64 hex characters",
+                oninput: move |e| pasted.set(e.value()),
+            }
+            div { class: "row",
+                button { class: "destructive",
+                    disabled: *busy.read() || pasted.read().trim().is_empty(),
+                    onclick: move |_| revoke(pasted.read().clone()),
+                    if *busy.read() { "Revoking…" } else { "Revoke this key" }
+                }
+            }
+            if !err.read().is_empty() { p { class: "error", "{err}" } }
         }
     }
 }

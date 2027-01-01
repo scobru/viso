@@ -21,8 +21,8 @@ use freenet_stdlib::prelude::*;
 
 use viso_core::merge::validate_full;
 use viso_core::resources::{FieldV1, ProfileV1, SLOT_AVATAR, SLOT_FIELDS, SLOT_POH_PREFIX, SLOT_PROFILE};
-use viso_core::state::{IdentityParamsV1, IdentityStateV1};
-pub use viso_core::delegation;
+use viso_core::state::{IdentityParamsV1, IdentityStateV1, SignedSlot};
+pub use viso_core::{app_keys, delegation};
 
 /// The exact contract bytes every canonical whoiam build publishes with.
 /// Addresses are hash(wasm + params); changing these bytes rotates every
@@ -73,6 +73,9 @@ pub struct Identity {
     /// against pinned issuer public keys and bound to this identity. Invalid or
     /// unrecognized slots are omitted rather than failing the fetch.
     pub poh: Vec<viso_core::poh::PohBadge>,
+    /// App keys this persona revoked (lowercase hex), with the signed slot to
+    /// hand to a contract. Check with [`Identity::is_app_key_revoked`].
+    pub revoked_app_keys: BTreeMap<String, SignedSlot>,
     pub raw_slots: BTreeMap<String, Vec<u8>>,
 }
 
@@ -91,6 +94,14 @@ impl Identity {
     /// (e.g. `"github"`).
     pub fn has_poh(&self, provider: &str) -> bool {
         self.poh_badge(provider).is_some()
+    }
+
+    /// Returns `true` if this persona revoked `app_key` (hex) at or after
+    /// `cert_ts`, the `ts` of the `wd1.` certificate presented with it.
+    pub fn is_app_key_revoked(&self, app_key: &str, cert_ts: u64) -> bool {
+        self.revoked_app_keys
+            .get(&app_key.to_ascii_lowercase())
+            .is_some_and(|r| cert_ts <= r.time_ms)
     }
 }
 
@@ -197,6 +208,7 @@ pub(crate) fn identity_from_state(
         ante_bits,
         ghostkey,
         poh,
+        revoked_app_keys: app_keys::revoked_app_keys(state),
         raw_slots,
     })
 }
@@ -443,6 +455,20 @@ mod tests {
 
         assert!(with_slot(b"garbage".to_vec()).fields.is_empty());
         assert!(with_slot(vec![]).fields.is_empty(), "tombstone");
+    }
+
+    #[test]
+    fn revocation_voids_earlier_certificates_only() {
+        let sk = key();
+        let app_key = "ab".repeat(32);
+        let name = app_keys::revoked_slot(&app_key);
+        let mut state = IdentityStateV1::default();
+        state.slots.insert(name.clone(), sign_slot(&sk, &name, 100, app_keys::REVOKED_CONTENT.to_vec()));
+        let id = identity_from_state(&sk.verifying_key(), &state).unwrap();
+        assert!(id.is_app_key_revoked(&app_key, 99));
+        assert!(id.is_app_key_revoked(&app_key.to_uppercase(), 100));
+        assert!(!id.is_app_key_revoked(&app_key, 101), "signed in again");
+        assert!(!id.is_app_key_revoked(&"cd".repeat(32), 1));
     }
 
     #[test]

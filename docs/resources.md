@@ -139,6 +139,29 @@ binding client-side, exposing `GhostkeyBadge { fingerprint, info }` (where
 and `info` is the notary metadata such as `donation_amount:20`). An absent or
 invalid `ghostkey` slot yields `None` rather than failing the fetch.
 
+## Slot: `revoked:<app key>`
+
+The persona **revokes an app key** it authorized by signing in with a
+`wd1.<app key>.<nonce>` challenge. `<app key>` is the Ed25519 key as 64
+lowercase hex characters.
+
+| rule | value |
+|---|---|
+| content | exactly the byte `1` (`0x31`); ignore the slot otherwise |
+| effect | every certificate for that key with `ts` ≤ the slot's `time_ms` is void |
+
+A certificate signed later is valid again: the user signed in once more.
+One slot per key, so revocations from two devices merge. `viso-client`
+exposes them as `Identity::revoked_app_keys` and
+`Identity::is_app_key_revoked`, `viso-js` as `revokedAppKeys`. The slot
+verifies offline with `viso_core::app_keys::check_revocation`, so an app
+contract can take it as input. Only apps that check it enforce it: see
+[dapp-integration.md, "Honouring revocations"](dapp-integration.md#honouring-revocations).
+
+The slot is public: it shows that this persona revoked that key, not which
+app the key belonged to. The identity contract does not inspect it, so adding
+it changed no contract bytes and no address.
+
 ## Lifecycle
 
 - **Tombstoned slot** (empty content, newer timestamp): the resource was
