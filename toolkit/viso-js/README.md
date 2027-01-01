@@ -33,6 +33,7 @@ const pk = viso.verifyCallback(await loadChallenge());
 // 3. Load the persona: every slot signature is checked, the node is untrusted.
 const id = await viso.fetchIdentity(pk);
 // { pubkey, profile: {name, bio} | null, avatar: Uint8Array | null,
+//   fields: [{name, value}],   // user-defined, plain text
 //   anteBits: number | null, poh: [{provider, tier, epoch, keyId}],
 //   ghostkey: {fingerprint, info} | null }
 if ((id.anteBits ?? 0) < 16) { /* your anti-spam policy */ }

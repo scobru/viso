@@ -51,6 +51,33 @@ scale down freely. The Viso UI re-encodes uploads to a square PNG within
 these bounds, but treat dimensions as advisory — a hand-rolled publisher
 may lie, so cap what you render.
 
+## Slot: `fields`
+
+Custom profile fields the user defines in the Viso UI ("Custom fields"):
+links, pronouns, a contact, anything `profile` has no room for.
+
+CBOR array of `{ name: String, value: String }`, in the user's display order.
+
+| rule | value |
+|---|---|
+| fields | ≤ 16 |
+| `name` | 1 to 32 characters, unique within the list (case-sensitive), plain text |
+| `value` | ≤ 280 characters, plain text, may be empty |
+
+Names are free-form, so show the whole list or look up the names your app
+cares about. Render both halves as text. Before turning a value into a
+link, check that it is an `http://` or `https://` URL. Values are the
+owner's own claims: a correct signature proves who wrote them, not that
+they are true.
+
+`viso-client` exposes `Identity::fields` and `Identity::field(name)`,
+`viso-js` returns `fields`. A malformed slot yields an empty list rather
+than failing the fetch. Ignore map keys you don't recognize.
+
+The whole list is one slot, so an edit replaces all of it. An app that
+stores its own structured data on a persona should use its own namespaced
+slot instead (see "Adding a resource type").
+
 ## Slot: `ante`
 
 A **proof of commitment** for this persona: evidence its owner spent a

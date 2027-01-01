@@ -271,6 +271,16 @@ summary h3 { display: inline; }
 
 .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
+.field-row { display: flex; gap: 10px; align-items: center; }
+.field-row input:first-child { flex: 0 1 32%; }
+.field-row input { min-width: 0; }
+@media (max-width: 520px) {
+  .field-row { flex-wrap: wrap; }
+  .field-row input:first-child { flex: 1; }
+  .field-row input:nth-child(2) { order: 1; flex: 1 0 100%; }
+}
+.field-value { overflow-wrap: anywhere; }
+
 .keyrow {
   display: flex;
   align-items: center;

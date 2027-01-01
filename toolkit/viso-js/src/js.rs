@@ -48,6 +48,7 @@ pub fn verify_callback(expected_challenge: &str, base: Option<String>) -> Result
 
 /// Load and verify a persona's public identity:
 /// `{ pubkey, profile: {name, bio} | null, avatar: Uint8Array | null,
+///    fields: [{name, value}],
 ///    anteBits: number | null, poh: [{provider, tier, epoch, keyId}],
 ///    ghostkey: {fingerprint, info} | null }`.
 /// Throws if the persona is unknown, destroyed, or its state does not verify.
@@ -79,6 +80,12 @@ pub async fn fetch_identity(pubkey: &str, ws_url: Option<String>) -> Result<JsVa
         })
         .collect();
     js_sys::Reflect::set(&out, &"poh".into(), &poh).expect("set on plain object");
+    let fields: js_sys::Array = id
+        .fields
+        .into_iter()
+        .map(|f| obj(&[("name", f.name.into()), ("value", f.value.into())]))
+        .collect();
+    js_sys::Reflect::set(&out, &"fields".into(), &fields).expect("set on plain object");
     Ok(out)
 }
 

@@ -26,6 +26,39 @@ test("create identity, publish profile, survives reload", async ({ page }) => {
   await expect(after.getByText("published by the e2e suite")).toBeVisible({ timeout: 60_000 });
 });
 
+test("custom fields can be added, edited and removed", async ({ page }) => {
+  await ensureOnboarded(page);
+  const label = `fields-${Date.now()}`;
+  await createIdentity(page, label);
+
+  const a = app(page);
+  await a.getByRole("button", { name: "add a field" }).click();
+  await a.getByLabel("Field 1 name").fill("website");
+  await a.getByLabel("Field 1 value").fill("https://example.org");
+  await a.getByRole("button", { name: "add field" }).click();
+  await a.getByLabel("Field 2 name").fill("pronouns");
+  await a.getByLabel("Field 2 value").fill("they/them");
+  await a.getByRole("button", { name: "Publish" }).click();
+  await expect(a.getByText("published ✓")).toBeVisible({ timeout: 60_000 });
+
+  await a.getByRole("button", { name: "edit fields" }).click();
+  await a.getByRole("button", { name: "Remove field 1" }).click();
+  await a.getByLabel("Field 1 value").fill("she/they");
+  await a.getByRole("button", { name: "Publish" }).click();
+  await expect(a.getByText("she/they")).toBeVisible({ timeout: 60_000 });
+
+  await page.reload();
+  const after = app(page);
+  await after.getByRole("heading", { name: label }).click({ timeout: 60_000 });
+  await expect(after.getByText("she/they")).toBeVisible({ timeout: 60_000 });
+  await expect(after.getByText("https://example.org")).toHaveCount(0);
+
+  await after.getByRole("button", { name: "edit fields" }).click();
+  await after.getByRole("button", { name: "Remove field 1" }).click();
+  await after.getByRole("button", { name: "Publish" }).click();
+  await expect(after.getByRole("button", { name: "add a field" })).toBeVisible({ timeout: 60_000 });
+});
+
 test("backup reveals the seed text", async ({ page }) => {
   await ensureOnboarded(page);
   const a = app(page);
