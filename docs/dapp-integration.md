@@ -314,10 +314,57 @@ Users without Viso can create a key in your app: the app signs the very same cer
 
 ### Things to know
 
-- **No expiry, no revocation yet.** Contracts have no clock, so a certificate is valid forever: whoever controls a node the user signed in from can keep writing as the persona in that app.
+- **No expiry, and revocation only works if you check it.** Contracts have no clock, so a certificate stays valid until your app honours a revocation (next section). If you don't, whoever controls a node the user signed in from can keep writing as the persona in your app.
 - **Viso's screen says "sign in to <origin>"**, not "authorize this key". Tell users in your app what signing in allows.
 - **One app key per node.** A new node is a new sign-in; the persona, not the key, owns the data. If the app key changes, ask the user to sign in again.
 - **Keep anonymous keys apart.** Certificates are public: never reuse the delegated app key for actions that must not be linked to the persona (FreePolls keeps respondents' keys separate).
+
+### Honouring revocations
+
+A user can revoke an app key from the persona's page in Viso ("Authorized apps"). Viso then publishes the slot **`revoked:<app key hex>`** on the persona's identity contract (format in [resources.md](resources.md#slot-revokedapp-key)). The rule for your app:
+
+> A certificate is void when its app key has a revocation with `cert.ts <= revocation.ts`. A newer certificate for the same key is valid: the user signed in again.
+
+Viso cannot enforce this for you. Check it in two places.
+
+**1. When reading (any app, no contract change).** Fetch the persona and hide writes whose certificate is void:
+
+```rust
+let id = viso_client::fetch(node_url, &persona).await?;
+if id.is_app_key_revoked(&app_key_hex, cert.ts) { /* drop the write */ }
+```
+
+```js
+const id = await viso.fetchIdentity(persona);          // viso-js
+const revoked = cert.ts <= (id.revokedAppKeys[appKey]?.ts ?? -1);
+```
+
+A `destroyed` persona voids all its certificates. A node can withhold a revocation but not forge one, so a failed or stale fetch means "unknown", not "not revoked".
+
+**2. In your contract (stops the writes for everyone).** The contract cannot see the identity contract's state by itself, but a revocation is signed by the persona and verifies offline, so anyone can hand it over. Typically your web app does, when it notices one:
+
+1. Accept a revocation `{ app_key, ts, sig }` as an update (`sig` and `ts` are in `id.revoked_app_keys` / `id.revokedAppKeys`).
+2. Verify it against the persona in your contract's parameters with `viso_core::app_keys::check_revocation(&persona, &app_key, ts, &sig)`.
+3. Keep the newest `ts` per app key in the state, and include it in summaries and deltas.
+4. On every merge and validation, drop each write whose certificate is void under the rule above.
+
+```rust
+use viso_core::app_keys::check_revocation;
+
+// revoked: BTreeMap<String, (u64, Signature)>, part of your contract's state
+check_revocation(&persona, &app_key, ts, &sig)?;
+if revoked.get(&app_key).is_none_or(|(held, _)| *held < ts) {
+    revoked.insert(app_key, (ts, sig));
+}
+writes.retain(|w| revoked.get(&w.app_key).is_none_or(|(t, _)| w.cert.ts > *t));
+```
+
+Filter by the **certificate's** `ts`, not the write's: the app key signs the write's `ts`, so a thief can backdate it. This means a revocation also removes the user's own earlier writes made with that certificate. To keep them, have your app sign them again with a new key after the next sign-in.
+
+Two limits to know:
+
+- **Adding this changes your contract's code, and so its address.** Plan it as a migration. Until then, step 1 still protects your readers.
+- **With `key=v1` / `key=v2` the app key is derived from the persona and the app**, so signing in again authorizes the *same* key. If the secret itself leaked, a new sign-in gives the thief access again; the way out is a different persona.
 
 ---
 
